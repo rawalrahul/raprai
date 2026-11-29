@@ -107,6 +107,53 @@ async function saveRules() {
   }
 }
 
+// ── Terminal sessions: hooks in Claude Code's and Codex's own settings ─────────
+
+function _renderAgentHooks(d) {
+  const list = document.getElementById('agent-hooks-list');
+  if (!list) return;
+  list.textContent = '';
+  (d.agents || []).forEach(a => {
+    const row = document.createElement('label');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;font-size:12px';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !!a.installed;
+    box.disabled = !d.serving && !a.installed;
+    box.onchange = () => setAgentHook(a.id, box.checked);
+    const text = document.createElement('span');
+    text.textContent = a.name + (a.available ? '' : ' (not found on this computer)');
+    text.title = a.path;
+    row.append(box, text);
+    list.appendChild(row);
+  });
+  const msg = document.getElementById('agent-hooks-msg');
+  if (msg && !d.error) {
+    msg.textContent = !d.curl ? 'curl was not found; the hooks need it.'
+      : !d.serving ? "RAPR isn't serving on 127.0.0.1, so a terminal hook couldn't reach it." : '';
+  }
+}
+
+async function loadAgentHooks() {
+  try { _renderAgentHooks(await (await fetch('/api/agent-hooks')).json()); } catch (_) {}
+}
+
+async function setAgentHook(agent, installed) {
+  const msg = document.getElementById('agent-hooks-msg');
+  try {
+    const r = await fetch('/api/agent-hooks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': (typeof _csrfToken === 'function' ? _csrfToken() : '') },
+      body: JSON.stringify({ agent, installed }),
+    });
+    const d = await r.json();
+    _renderAgentHooks(d);
+    if (msg) msg.textContent = d.error || (installed ? 'On. Start a new Claude Code or Codex session to use it.' : 'Off.');
+  } catch (err) {
+    if (msg) msg.textContent = 'Could not change it: ' + err.message;
+  }
+}
+
 // ── Audit log (latest entries) ───────────────────────────────────────────────
 
 async function loadAudit() {
@@ -207,7 +254,7 @@ async function loadPlaybooks() {
   if (typeof orig === 'function') {
     window.openSettings = function () {
       const r = orig.apply(this, arguments);
-      loadRules(); loadAudit(); loadPlaybooks();
+      loadRules(); loadAudit(); loadPlaybooks(); loadAgentHooks();
       const gs = document.getElementById('st-group-speak');
       if (gs) gs.value = window._groupSpeak ? '1' : '0';
       if (typeof renderVoiceSettings === 'function') renderVoiceSettings();

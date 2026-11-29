@@ -130,6 +130,15 @@ class _AuthMiddleware(BaseHTTPMiddleware):
             from fastapi.responses import JSONResponse
             return JSONResponse({"error": "unauthorized"}, status_code=401)
 
+        # Terminal Claude Code / Codex hooks (helm/agent_hooks.py): localhost + the hook key
+        # only. Behind the cloud tunnel every visitor comes from loopback, hence the key.
+        if path.startswith("/agent-hooks/"):
+            from helm import agent_hooks
+            if _is_localhost(request) and agent_hooks.check_token(request.headers.get("authorization", "")):
+                return await call_next(request)
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+
         # Allow WebSocket upgrades — the WS handler checks auth itself
         if request.headers.get("upgrade", "").lower() == "websocket":
             return await call_next(request)
@@ -382,6 +391,7 @@ _SETTINGS_KEYS = [
     "KELVIN_DAILY_CHECKIN",
     "OUTWARD_ACTIONS",
     "OUTWARD_WAIT_MINUTES",
+    "TERMINAL_APPROVALS_WHEN",
     "PIPELINE_CONTEXT_THRESHOLD",
     "LOCAL_AI_URL",
     "LOCAL_AI_MODEL",

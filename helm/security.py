@@ -197,7 +197,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # /mcp/gate: Claude Code's hook asks once per tool call (localhost + bearer token only).
 # The web UI's own files: one page load fetches about 40 of them, and counting
 # them made a few quick reloads fail the UI's API calls with 429.
-_RATE_LIMIT_EXEMPT = ("/static", "/health", "/ws", "/mcp/gate",
+# /agent-hooks/: terminal Claude Code reports after every tool call (localhost + hook key only).
+_RATE_LIMIT_EXEMPT = ("/static", "/health", "/ws", "/mcp/gate", "/agent-hooks/",
                       "/js/", "/css/", "/assets/", "/sw.js", "/manifest.json")
 
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -272,7 +273,7 @@ _CSRF_PROTECTED_PREFIXES = (
 )
 
 # Paths exempt from CSRF (used by AI subprocesses without browser cookies)
-_CSRF_EXEMPT = ("/mcp/call", "/mcp/servers", "/mcp/gate", "/health")
+_CSRF_EXEMPT = ("/mcp/call", "/mcp/servers", "/mcp/gate", "/agent-hooks/", "/health")
 
 
 class CSRFMiddleware(BaseHTTPMiddleware):

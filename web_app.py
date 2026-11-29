@@ -461,6 +461,12 @@ async def _main():
     # Claude Code's hook asks RAPR here before an AI acts in a connected app.
     if WEB_HOST in ("127.0.0.1", "0.0.0.0", "localhost", "::", ""):
         _st.gate_url = f"http://127.0.0.1:{actual_port}"
+    # Terminal Claude Code / Codex hooks, if turned on, ask at this run's port.
+    try:
+        from helm import agent_hooks
+        agent_hooks.sync_on_start()
+    except Exception:
+        logger.warning("Couldn't refresh the terminal approval hooks", exc_info=True)
     # And on disk, so launchers (the macOS app) can open the right address.
     try:
         from helm.paths import user_data_dir

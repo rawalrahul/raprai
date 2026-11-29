@@ -96,6 +96,24 @@ def resolve(req_id: str, status: str, source: str = "web") -> bool:
     return True
 
 
+def withdraw(req_id: str, why: str = "") -> bool:
+    """Take back a request nobody needs to answer any more (an AI answered it some other way,
+    e.g. in its own terminal). Logged and announced like a decision, so every screen drops it."""
+    req = _st.approval_queue.get(req_id)
+    if not req or req["status"] != "pending":
+        return False
+    req["status"] = "withdrawn"
+    req["resolved_at"] = time.time()
+    req["resolved_by"] = "system"
+    req["_event"].set()
+    logger.info("Approval %s withdrawn%s", req_id, f" ({why})" if why else "")
+    from helm import audit
+    audit.record("approval_resolved", id=req_id, action="withdrawn", description=req.get("description"),
+                 source="system", reason=why, session_id=req.get("session_id"))
+    _announce(req)
+    return True
+
+
 def _announce(req: dict) -> None:
     """Tell the web UI a request was decided, whichever channel decided it (web, Telegram,
     WhatsApp/Discord/Slack /approve). Callers don't broadcast it themselves."""
@@ -223,6 +241,7 @@ async def _send_approval_to_telegram(req: dict):
         "file_delete": "🗑️",
         "destructive_command": "⚠️",
         "outward_action": "📤",
+        "terminal_permission": "🖥️",
     }.get(req["action"], "❓")
 
     text = (
