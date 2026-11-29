@@ -20,7 +20,7 @@ export type Bucket = {
 }
 
 // One window of an AI's plan, as the AI itself reported it (pct 0-100, resets_at unix seconds).
-export type Window = { key: string; label: string; pct: number; resets_at?: number | null }
+export type Window = { key: string; label: string; pct: number; resets_at?: number | null; window_seconds?: number }
 
 export type Limits = { name: string; windows: Window[]; source: string; at: number }
 

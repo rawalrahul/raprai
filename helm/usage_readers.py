@@ -201,8 +201,11 @@ def codex_windows_from_snapshot(snap: dict, prefix: str = "") -> list[dict]:
     for key, fallback in (("primary", "5h"), ("secondary", "week")):
         w = snap.get(key) if isinstance(snap, dict) else None
         if isinstance(w, dict) and isinstance(w.get("usedPercent"), (int, float)):
-            out.append({"key": prefix + key, "label": (prefix and prefix + " ") + _label_minutes(w.get("windowDurationMins"), fallback),
-                        "pct": round(float(w["usedPercent"]), 1), "resets_at": w.get("resetsAt")})
+            win = {"key": prefix + key, "label": (prefix and prefix + " ") + _label_minutes(w.get("windowDurationMins"), fallback),
+                   "pct": round(float(w["usedPercent"]), 1), "resets_at": w.get("resetsAt")}
+            if isinstance(w.get("windowDurationMins"), (int, float)) and w["windowDurationMins"] > 0:
+                win["window_seconds"] = int(w["windowDurationMins"] * 60)   # for the forecast
+            out.append(win)
     return out
 
 
