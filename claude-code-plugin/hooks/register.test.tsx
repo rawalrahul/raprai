@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { pace, windowSeconds } from './register.js'
+
 const NOW = Date.UTC(2026, 10, 1, 12, 0, 0)
 const day = (ms: number) => {
   const d = new Date(ms)
@@ -143,4 +145,30 @@ test('without RAPR connected, /rapr-usage says how to add it and shows the last 
   const ran = await $.command.run({ command: 'rapr-usage', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   expect(ran.text).toContain('claude mcp add --scope user rapr -- rapr mcp')
   expect(ran.text).toContain('  5h 40% used')
+})
+
+test('a window that runs out before it resets says when, at this pace', async ($, on) => {
+  // 60% of the 5-hour window used 2 hours in: 30% an hour, so the 40% left lasts 1h 20m; the reset is 3 hours away.
+  engine(on, usage(day(NOW)), [
+    { kind: 'five_hour', percentUsed: 60, resetsAt: new Date(NOW + 3 * 3_600_000).toISOString() },
+    { kind: 'seven_day', percentUsed: 20, resetsAt: new Date(NOW + 3 * 86_400_000).toISOString() },
+  ])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^5h 60%/ }))?.text).toBe('5h 60% → full in 1h 20m')
+  expect((await ui.find({ type: 'Text', text: /^week 20%/ }))?.text).toBe('week 20%')     // 4 days in, 20%: plenty left
+  await ui.unmount()
+})
+
+test('pace() matches helm/usage_forecast.py', async () => {
+  const now = 1_000_000
+  expect(windowSeconds({ key: 'x', label: 'GPT-5 5h', pct: 0 })).toBe(5 * 3600)
+  expect(windowSeconds({ key: 'seven_day_opus', label: 'week Opus', pct: 0 })).toBe(7 * 86400)
+  expect(windowSeconds({ key: 'gemini-2.5-pro', label: 'Pro today', pct: 0 })).toBe(86400)
+  expect(windowSeconds({ key: 'x', label: 'x', pct: 0, window_seconds: 600 })).toBe(600)
+  expect(pace({ key: 'five_hour', label: '5h', pct: 60, resets_at: now + 3 * 3600 }, now)).toBe('full in 1h 20m')
+  expect(pace({ key: 'five_hour', label: '5h', pct: 100, resets_at: now + 3600 }, now)).toBe('limit reached')
+  expect(pace({ key: 'five_hour', label: '5h', pct: 30, resets_at: now + 3 * 3600 }, now)).toBeNull()
+  expect(pace({ key: 'five_hour', label: '5h', pct: 50, resets_at: now + 5 * 3600 - 60 }, now)).toBeNull()   // too early to tell
+  expect(pace({ key: 'five_hour', label: '5h', pct: 50 }, now)).toBeNull()
 })

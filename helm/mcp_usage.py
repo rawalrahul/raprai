@@ -46,6 +46,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from helm.usage_forecast import with_forecast
+
 logger = logging.getLogger(__name__)
 
 VERSION = 1
@@ -204,6 +206,7 @@ def set_limits(agent: str, name: str, windows: list[dict], source: str) -> None:
 
 def limits(data: Optional[dict] = None) -> dict:
     """Every AI's plan windows; a window whose reset time has passed reads 0% (it started over).
+    Each carries a forecast: will it run out before it resets (helm/usage_forecast.py)?
     An AI on an API key has none, whatever was kept from before."""
     data = data or load()
     now = time.time()
@@ -216,7 +219,7 @@ def limits(data: Optional[dict] = None) -> dict:
             w = dict(w)
             if w.get("resets_at") and w["resets_at"] < now:
                 w["pct"], w["reset"] = 0.0, True
-            wins.append(w)
+            wins.append(with_forecast(w, now))
         out[agent] = {**lim, "windows": wins}
     return out
 
@@ -278,9 +281,12 @@ def codex_windows(rate_limits: dict, seen_at: Optional[float] = None) -> list[di
         resets = w.get("resets_at")
         if resets is None and isinstance(w.get("resets_in_seconds"), (int, float)):
             resets = (seen_at or time.time()) + w["resets_in_seconds"]
-        out.append({"key": key, "label": _label(key, w.get("window_minutes")),
-                    "pct": round(float(w["used_percent"]), 1),
-                    "resets_at": int(resets) if resets else None})
+        win = {"key": key, "label": _label(key, w.get("window_minutes")),
+               "pct": round(float(w["used_percent"]), 1),
+               "resets_at": int(resets) if resets else None}
+        if isinstance(w.get("window_minutes"), (int, float)) and w["window_minutes"] > 0:
+            win["window_seconds"] = int(w["window_minutes"] * 60)
+        out.append(win)
     return out
 
 
@@ -517,11 +523,17 @@ def fmt_reset(at: Optional[float]) -> str:
     return "resets in " + fmt_seconds(left)
 
 
+def _pace_note(w: dict) -> str:
+    """", full in 1h 20m at this pace" when the window runs out before it resets; else nothing."""
+    f = w.get("forecast") or {}
+    return f", {f['text']}" if f.get("state") in ("over", "full") else ""
+
+
 def limits_lines(data: Optional[dict] = None) -> list[str]:
     lines = []
     for _agent, lim in limits(data).items():
         parts = [f"{w['label']} {w['pct']:.0f}%" + (f" ({fmt_reset(w.get('resets_at'))})" if w.get("resets_at") else "")
-                 for w in lim["windows"]]
+                 + _pace_note(w) for w in lim["windows"]]
         ago = fmt_seconds(max(0, time.time() - lim.get("at", 0)))
         plan = f" ({lim['plan']})" if lim.get("plan") else ""
         lines.append(f"- {lim.get('name') or _agent}{plan}: " + ", ".join(parts) + f" (as of {ago} ago)")

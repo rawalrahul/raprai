@@ -857,6 +857,22 @@ Example:
             </select>
           </div>
           <div class="settings-row" style="display:block">
+            <label>Terminal sessions
+              <small>Also ask about Claude Code and Codex sessions you start yourself in a terminal: their permission prompts (run a command, edit a file, use a tool) come here, to Telegram, WhatsApp and your phone. The terminal keeps its own prompt; answer wherever is closer. With no answer, or with RAPR closed, the terminal decides as usual. RAPR adds a hook to the AI's own settings and keeps a backup next to it. Codex asks you to trust a new hook once: run <code>/hooks</code> in Codex.</small>
+            </label>
+            <div id="agent-hooks-list" style="display:flex;flex-direction:column;gap:4px;padding:6px 0"></div>
+            <span id="agent-hooks-msg" style="font-size:11px;color:var(--accent)"></span>
+          </div>
+          <div class="settings-row">
+            <label for="st-TERMINAL_APPROVALS_WHEN">Ask about terminal sessions
+              <small>"Only when I'm away" skips the request while you've used the keyboard or mouse in the last minute, since you're at the terminal anyway. Where RAPR can't tell (a server, some Linux desktops) it always asks.</small>
+            </label>
+            <select class="settings-input" id="st-TERMINAL_APPROVALS_WHEN" style="width:auto">
+              <option value="away" selected>Only when I'm away</option>
+              <option value="always">Always</option>
+            </select>
+          </div>
+          <div class="settings-row" style="display:block">
             <small>Your rules decide some actions without asking. <b>ask</b> always asks, <b>deny</b> refuses, <b>allow</b> approves. The pattern is a regular expression, checked against the action's description, which names the app and the tool (for example <code>slack.*post</code> or <code>gmail.*send</code>). The first enabled match wins.</small>
           </div>
           <div id="rules-list" style="display:flex;flex-direction:column;gap:6px;padding:6px 0"></div>

@@ -1,7 +1,8 @@
 // --- Usage ribbon --------------------------------------------------------------------------------------------
 // A thin strip above the message box, shown once you're in a session: the real usage of the AI
 // you're talking to, as that AI's own service reports it (helm/usage_readers.py):
-//   - a plan (Claude Pro/Max, ChatGPT, Google sign-in): its windows, e.g. 5h 61% · week 88%
+//   - a plan (Claude Pro/Max, ChatGPT, Google sign-in): its windows, e.g. 5h 61% · week 88%,
+//     with "→ full in 1h 20m" when at this pace a window runs out before it resets
 //   - an API key: no windows, just what you've spent through RAPR
 //   - a local model: nothing to limit
 //   - nothing reported: why (not signed in...)
@@ -41,6 +42,21 @@ function _ribbonResetText(at){
   return `resets in ${h >= 24 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h' : h + 'h ' + m + 'm'} (${when})`;
 }
 
+// The window's forecast (helm/usage_forecast.py): will it run out before it resets?
+// short: shown next to the window (always when it runs out first; in the details otherwise).
+function _ribbonPace(w){
+  const f = w.forecast;
+  if(!f) return {state: '', short: '', tip: ''};
+  if(f.state === 'over'){
+    const when = new Date(f.runs_out_at * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+    return {state: 'over', short: '→ ' + f.text.replace(/ at this pace$/, ''),
+            tip: `At this pace it runs out ${when}, before it resets`};
+  }
+  if(f.state === 'on_pace') return {state: 'on_pace', short: 'on pace', tip: 'At this pace you use about all of it by the reset'};
+  if(f.state === 'calm') return {state: 'calm', short: '', tip: 'At this pace plenty is left at the reset'};
+  return {state: f.state, short: '', tip: ''};
+}
+
 function _ribbonMeter(pct, level){
   const w = pct == null ? 0 : Math.max(2, Math.min(100, pct));
   return `<span class="ur-meter ${level}" aria-hidden="true"><span style="width:${w}%"></span></span>`;
@@ -64,9 +80,12 @@ function _ribbonUsage(a, withResets){
     return wins.map(w => {
       const level = _ribbonLevelOf(w.pct);
       const reset = _ribbonResetText(w.resets_at);
-      const tip = `${a.label} ${w.label}: ${w.pct.toFixed(0)}% used, as ${a.label} reports it${asOf}. ${reset}`;
+      const pace = _ribbonPace(w);
+      const tip = `${a.label} ${w.label}: ${w.pct.toFixed(0)}% used, as ${a.label} reports it${asOf}. ${reset}` +
+        (pace.tip ? `. ${pace.tip}` : '');
       return `<span class="ur-win" title="${escHtml(tip)}"><span class="ur-wl">${escHtml(w.label)}</span>` +
         _ribbonMeter(w.pct, level) + `<span class="ur-pct ${level}">${w.pct.toFixed(0)}%</span>` +
+        (pace.short && (withResets || pace.state === 'over') ? `<span class="ur-pace ${pace.state}">${escHtml(pace.short)}</span>` : '') +
         (withResets && reset ? `<span class="ur-dim ur-reset-at">${escHtml(reset.replace(/ \(.*\)$/, ''))}</span>` : '') +
         `</span>`;
     }).join('');
@@ -144,7 +163,7 @@ function renderUsageRibbon(){
       (_ribbonAsking ? '<div class="ur-dim">Asking each AI for its usage…</div>' : '') +
       (rows.join('') || '<div class="ur-dim">No AI set up yet</div>') +
       `<div class="ur-foot ur-dim">Plan usage comes from each AI's own service (the numbers on its usage page). ` +
-      `An API key has no 5-hour or weekly limit: its row shows money spent. ~ tokens estimated from text length.` +
+      `"→ full in" is a forecast from the pace so far in the window. An API key has no 5-hour or weekly limit: its row shows money spent. ~ tokens estimated from text length.` +
       ` <a href="#" onclick="event.preventDefault();event.stopPropagation();askUsageNow()">Ask again</a></div></div>`;
   }
 

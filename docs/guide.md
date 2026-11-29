@@ -323,6 +323,20 @@ Codex and Gemini call the apps in their own settings directly, including RAPR's 
 
 **Your rules decide first.** **Settings → Approvals & audit** rules now apply to every tool call: `allow` + `slack.*post` lets Slack posts through without asking, `deny` + `merge` never lets an AI merge, `ask` + `postgres.*query` asks even for a tool that only reads. The description a rule matches names the AI, the action and the app, e.g. *Claude wants to send email in Gmail*. Every decision is in the audit log. To stop asking altogether, set **Ask before acting in your apps** to *Don't ask (only my rules)*.
 
+### Sessions you start in a terminal
+
+RAPR can also answer the permission prompts of **Claude Code and Codex sessions you started yourself**, outside RAPR. Turn them on under **Settings → Approvals & audit → Terminal sessions**. When Claude Code or Codex wants to run a command, edit a file or use a tool and asks for permission, the prompt also appears in RAPR (the banner and **Needs you**), on Telegram, WhatsApp and your phone. It looks like *Claude Code in shop wants to run a command (terminal session)*, with the command or the file.
+
+- **The terminal keeps its own prompt.** Answer wherever is closer. If you answer in the terminal, RAPR takes its copy away.
+- **Nothing waits on RAPR.** With no answer (RAPR closed, nobody answers within **Wait for my answer**, at most an hour), the terminal prompt decides as usual.
+- **Only when I'm away** (the default) asks only when you haven't touched the keyboard or mouse for a minute. Where RAPR can't tell (a server, some Linux desktops without `xprintidle`), it always asks. Set **Ask about terminal sessions** to *Always* to be asked every time.
+- **Your rules apply:** a `deny` rule that matches refuses the prompt in the terminal, an `allow` rule allows it.
+- Claude Code's *questions* to you (AskUserQuestion) stay in the terminal.
+
+RAPR adds a small `curl` hook to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) and `~/.codex/hooks.json` (or `$CODEX_HOME`), keeps everything else in those files and leaves a `.rapr.bak` copy next to them. The hook reads RAPR's address and a key from a file in RAPR's data folder (`agent_hooks/`), so the AI's settings never hold the key, and the hook follows RAPR to a new port by itself. Only this computer, with that key, can answer. Turn it off in the same place to remove the hooks.
+
+Start a new Claude Code or Codex session after turning it on. **Codex** asks you to trust a new hook once: run `/hooks` in Codex (older Codex releases also need `codex_hooks = true` under `[features]` in `~/.codex/config.toml`). Codex doesn't tell RAPR when you answer in its terminal, so a Codex prompt answered there stays in RAPR until it times out.
+
 ## Group chats
 
 Open **👥 Group Chats** in the header (or the sidebar section), pick any of your open AI sessions, and chat with all of them at once.
@@ -425,6 +439,8 @@ RAPR asks each AI's own service for its usage, live, the way the AI's own usage 
 A sign-in is only read, never refreshed (that would replace the AI's own and could sign it out); if it has expired, the ribbon says so until the AI renews it the next time it runs. Each answer goes only to that AI's own service. Readings are refreshed every two minutes while the app is open, and at once when you open the ribbon or the Usage panel; they are kept in `~/.config/rapr/mcp-usage.json` (or the file named by `RAPR_MCP_USAGE_FILE`) for the Claude Code band. `RAPR_USAGE_READERS=0` turns the asking off. Between readings, each Claude run's `rate_limit_event` and each Codex run's session file update the numbers too.
 
 **Plan or API key.** Only a subscription has 5-hour and weekly windows. RAPR keeps how each AI is paid for and never mixes the two: Claude: a claude.ai sign-in is a plan, `ANTHROPIC_API_KEY` without one (or Bedrock, Vertex, Foundry) is API; Codex: its app-server's `account/read`; Gemini: the sign-in type in `~/.gemini/settings.json`. On an API key the ribbon drops any windows kept from before and shows **API key** and the money spent. There is no made-up cap for anyone: only a `USAGE_CAP_MIN_<AI>` you set yourself is shown, as "of your cap". On a plan, Claude's `total_cost_usd` is a list price nobody is billed, so it isn't counted as money spent.
+
+**Will it run out before it resets?** From how much of a window is used and how far into the window you are, RAPR works out the pace so far. If at that pace the window fills up before it resets, the window shows it in red: *5h 60% → full in 1h 20m* (hover for the time it runs out). Opened, the ribbon also says *on pace* when you're using about all of a window by its reset. The pace is the average since the window started, so a quiet hour after a busy one makes the next forecast calmer; in the first 4% of a window (12 minutes of 5 hours, under 7 hours of a week) it's too early to tell. The Claude Code band and the `usage` MCP tool show the same forecast (`helm/usage_forecast.py`).
 
 A window whose reset time has passed shows 0% until the AI reports again. Three places show it:
 

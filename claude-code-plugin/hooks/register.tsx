@@ -3,7 +3,8 @@
 //     ($.session.usage(): the numbers of claude.ai's usage page); on an API key, which has no
 //     such windows, this session's cost (/cost) instead. Never both: a plan's cost is a list
 //     price nobody is billed, and an API key has no 5-hour or weekly limit,
-//   - the other AIs' plan usage as they report it (Codex's 5-hour and weekly windows), and
+//   - the other AIs' plan usage as they report it (Codex's 5-hour and weekly windows),
+//   - "→ full in 1h 20m" on a window that, at the pace so far, runs out before it resets, and
 //   - what the AIs RAPR ran for you (the `rapr` MCP server) did today.
 // The last two come from ~/.config/rapr/mcp-usage.json, which helm/mcp_usage.py writes.
 //
@@ -113,6 +114,41 @@ export function resetText(w: Window, nowSeconds: number): string {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`
 }
 
+// How long a window lasts: its own figure, else from its label ("5h", "week", "Flash today") or key.
+// The same rules as helm/usage_forecast.py.
+export function windowSeconds(w: Window): number | null {
+  if (w.window_seconds && w.window_seconds > 0) return w.window_seconds
+  const label = w.label.toLowerCase()
+  const key = w.key.toLowerCase()
+  if (label.includes('week') || key.startsWith('seven_day')) return 7 * 86400
+  if (label.includes('today')) return 86400
+  const h = /\b(\d+)\s*h\b/.exec(label)
+  if (h) return Number(h[1]) * 3600
+  const d = /\b(\d+)\s*d\b/.exec(label)
+  if (d) return Number(d[1]) * 86400
+  return ({ five_hour: 5 * 3600, primary: 5 * 3600, secondary: 7 * 86400 } as { [k: string]: number })[key] ?? null
+}
+
+export function fmtSpan(s: number): string {
+  const t = Math.max(0, Math.floor(s))
+  const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60)
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${Math.max(1, m)}m`
+}
+
+// Will the window run out before it resets, at the average pace so far? "full in 1h 20m",
+// "limit reached", or null (it won't, or it's too early in the window to tell).
+export function pace(w: Window, nowSeconds: number): string | null {
+  const length = windowSeconds(w)
+  if (!w.resets_at || !length) return null
+  const left = w.resets_at - nowSeconds
+  if (left <= 0) return null
+  if (w.pct >= 100) return 'limit reached'
+  const elapsed = Math.min(1, Math.max(0, 1 - left / length))
+  if (elapsed < 0.04 || w.pct < 1) return null
+  const toFull = (100 - w.pct) / (w.pct / (elapsed * length))
+  return toFull < left ? `full in ${fmtSpan(toFull)}` : null
+}
+
 // Every AI's plan windows: Claude's from Claude Code itself, the others' from the file.
 export function plans(v: View, nowSeconds: number): { agent: string; name: string; windows: Window[] }[] {
   const out: { agent: string; name: string; windows: Window[] }[] = []
@@ -186,7 +222,8 @@ export function paneLines(v: View, nowSeconds: number): string[] {
       out.push(`${p.name}${plan}`)
       for (const w of p.windows) {
         const reset = w.resets_at ? `, resets in ${resetText(w, nowSeconds)}` : ''
-        out.push(`  ${w.label} ${Math.round(w.pct)}% used${reset}`)
+        const runsOut = pace(w, nowSeconds)
+        out.push(`  ${w.label} ${Math.round(w.pct)}% used${reset}${runsOut ? `; at this pace ${runsOut}` : ''}`)
       }
     }
   }
@@ -306,8 +343,9 @@ export const register: Register = on => {
       <Box key={p.name} gap={1}>
         <Text bold>{p.name}</Text>
         {p.windows.map(w => (
-          <Text key={w.key} color={colour(w.pct)}>
-            {w.label} {Math.round(w.pct)}%{withResets && w.resets_at ? ` (resets in ${resetText(w, nowSeconds)})` : ''}
+          <Text key={w.key} color={pace(w, nowSeconds) ? 'error' : colour(w.pct)}>
+            {w.label} {Math.round(w.pct)}%{pace(w, nowSeconds) && w.pct < 100 ? ` → ${pace(w, nowSeconds)}` : ''}
+            {withResets && w.resets_at ? ` (resets in ${resetText(w, nowSeconds)})` : ''}
           </Text>
         ))}
       </Box>

@@ -188,6 +188,8 @@ html .input-bar #send[data-mode="voice-on"] { background: var(--accent) !importa
 .usage-ribbon .ur-row-usage { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .usage-ribbon .ur-row-counters { margin-left: auto; }
 .usage-ribbon .ur-reset-at { margin-left: 2px; font-size: 10.5px; }
+.usage-ribbon .ur-pace { margin-left: 3px; font-size: 10.5px; opacity: .8; }
+.usage-ribbon .ur-pace.over { color: #ef4444; font-weight: 600; opacity: 1; }
 .usage-ribbon .ur-main .ur-tag, .usage-ribbon .ur-row .ur-tag { flex: none; }
 .usage-ribbon .ur-foot a { color: inherit; text-decoration: underline; }
 /* The Usage panel draws the same pieces without the strip around them. */
