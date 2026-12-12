@@ -29,6 +29,18 @@ if sys.platform == "win32":
     except (AttributeError, OSError):   # runs before logging is set up
         pass
 
+# pythonw.exe (no console, e.g. RAPR starting with Windows) gives Python no
+# stdout/stderr, and uvicorn's logging calls sys.stdout.isatty() at startup.
+if sys.stdout is None or sys.stderr is None:
+    try:
+        from helm.paths import user_data_dir as _data_dir
+        (_data_dir() / "logs").mkdir(parents=True, exist_ok=True)
+        _console = open(_data_dir() / "logs" / "console.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stdout or _console
+        sys.stderr = sys.stderr or _console
+    except OSError:
+        pass
+
 # Load environment variables first (helm/config.py does this via dotenv)
 from helm.config import WEB_HOST, WEB_PORT, logger
 from helm.integrations import load_integrations
@@ -536,6 +548,7 @@ async def _main():
     except Exception:
         logger.debug("Couldn't show the startup banner", exc_info=True)
 
+    _st.main_loop = asyncio.get_running_loop()   # desktop Kelvin asks questions on it
     from helm.headless import is_headless
     if is_headless():
         logger.info("Headless mode: no tray, desktop Kelvin or keep-awake (Telegram, WhatsApp and the web UI still work)")
@@ -559,6 +572,11 @@ async def _main():
         from helm.updater import take_quiet_start
         if take_quiet_start():
             logger.info("Started after an update from the web UI; not opening another browser window")
+            return
+        # Started with Windows: Kelvin and the tray come up, no browser window.
+        from helm.autostart import started_in_background
+        if started_in_background():
+            logger.info("Started in the background (sign-in); open RAPR from Kelvin or the tray")
             return
         # Try to open in Chrome/Edge "app mode" (standalone window, no tabs/address bar)
         # This gives the PWA-like experience without requiring a manual install

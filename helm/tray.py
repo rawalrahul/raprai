@@ -156,56 +156,12 @@ def start_tray(port: int, shutdown_callback=None):
     def on_show_console(icon, item):
         show_console()
 
-    def _is_autostart_enabled():
-        """Check if RAPR AI is set to start on Windows login."""
-        if sys.platform != "win32":
-            return False
-        try:
-            import winreg
-            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                 r"Software\Microsoft\Windows\CurrentVersion\Run",
-                                 0, winreg.KEY_READ)
-            try:
-                winreg.QueryValueEx(key, "RAPR AI")
-                return True
-            except FileNotFoundError:
-                return False
-            finally:
-                winreg.CloseKey(key)
-        except Exception:
-            return False
+    from helm import autostart
 
     def on_toggle_autostart(icon, item):
-        """Toggle start-on-login via Windows Registry Run key."""
-        if sys.platform != "win32":
-            return
-        try:
-            import winreg
-            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                 r"Software\Microsoft\Windows\CurrentVersion\Run",
-                                 0, winreg.KEY_SET_VALUE | winreg.KEY_READ)
-            if _is_autostart_enabled():
-                # Remove autostart
-                try:
-                    winreg.DeleteValue(key, "RAPR AI")
-                    logger.info("Autostart disabled")
-                except FileNotFoundError:
-                    pass
-            else:
-                # Add autostart — use the current executable path
-                exe_path = sys.executable
-                if exe_path.endswith("python.exe") or exe_path.endswith("pythonw.exe"):
-                    # Running from source — use pythonw + web_app.py
-                    from helm.paths import PROJECT_ROOT
-                    exe_path = f'"{sys.executable}" "{PROJECT_ROOT / "web_app.py"}"'
-                else:
-                    # Running as compiled .exe
-                    exe_path = f'"{exe_path}"'
-                winreg.SetValueEx(key, "RAPR AI", 0, winreg.REG_SZ, exe_path)
-                logger.info("Autostart enabled: %s", exe_path)
-            winreg.CloseKey(key)
-        except Exception as exc:
-            logger.warning("Could not toggle autostart: %s", exc)
+        """Start on Login: RAPR (and Kelvin) start quietly when you sign in to Windows."""
+        autostart.toggle()
+        icon.update_menu()
 
     def on_quit(icon, item):
         logger.info("Quit requested from system tray")
@@ -263,7 +219,7 @@ def start_tray(port: int, shutdown_callback=None):
             for m in _awake_modes
         ])),
         MenuItem("Start on Login", on_toggle_autostart,
-                 checked=lambda item: _is_autostart_enabled()),
+                 checked=lambda item: autostart.is_enabled()),
         Menu.SEPARATOR,
         MenuItem("Quit RAPR AI", on_quit),
     )
@@ -300,12 +256,19 @@ def start_tray(port: int, shutdown_callback=None):
 
     def _setup(icon):
         icon.visible = True
+        threading.Event().wait(2.0)  # give Windows a moment to show the icon first
         try:
             from helm.kelvin_tips import first_run_tip
-            threading.Event().wait(2.0)  # give Windows a moment to show the icon first
             first_run_tip(notify)
         except Exception as exc:
             logger.debug("First-run tip failed: %s", exc)
+        # Kelvin is only always there if RAPR is: start with Windows unless you chose not to.
+        try:
+            from helm.kelvin_tips import autostart_on_tip
+            if autostart.ensure_default():
+                autostart_on_tip(notify)
+        except Exception as exc:
+            logger.debug("Start-on-login check failed: %s", exc)
 
     def _run_tray():
         try:
@@ -318,8 +281,9 @@ def start_tray(port: int, shutdown_callback=None):
 
     # Kelvin on the desktop: a draggable, always-on-top companion (Windows).
     try:
-        start_desktop_kelvin(lambda: _open_app_mode(url),
-                             on_hidden=lambda message: notify("Kelvin", message))
+        start_desktop_kelvin(lambda path="": _open_app_mode(url + path),
+                             on_hidden=lambda message: notify("Kelvin", message),
+                             notify=notify)
     except Exception as exc:
         logger.info("Desktop Kelvin not started: %s", exc)
     logger.info("System tray icon started")

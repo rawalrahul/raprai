@@ -2,13 +2,20 @@
 helm/desktop_kelvin.py — Kelvin on your desktop, like Codex Pets.
 
 A small, frameless, always-on-top window showing an animated Kelvin that
-follows what RAPR's AIs are doing (helm/kelvin_status.py). Users can:
+follows what RAPR's AIs are doing (helm/kelvin_status.py). He's always around,
+like an assistant: he starts with Windows (helm/autostart.py), stays awake
+while you're at your PC (he only naps after 10 minutes without keyboard or
+mouse), and speaks up in a speech bubble when something is for you: your
+brief and check-ins, approvals, and finished work while RAPR's window is
+closed (helm/kelvin_voice.py). Users can:
+  - click Kelvin to ask him anything; the answer shows in his bubble
+    (or open RAPR when an approval waits)
+  - click the bubble to open that part of RAPR, ✕ to dismiss it
   - drag Kelvin anywhere (position is remembered, across monitors)
-  - click Kelvin for a little hop, or to open RAPR when an approval waits
   - double-click to open RAPR AI
   - scroll the mouse wheel over Kelvin to make him bigger or smaller
   - hover for a ✕ that hides him
-  - right-click for a menu (status, Open RAPR AI, Size, Show, Hide for 1 hour, Hide)
+  - right-click for a menu (status, Ask Kelvin, Open RAPR AI, Size, Show, Hide for 1 hour, Hide)
 
 KELVIN_DESKTOP_PET picks when Kelvin is on screen: "1" always (default),
 "working" only while an AI is working or needs you, "0" never.
@@ -25,6 +32,7 @@ sits on a small dark tile.
 import json
 import logging
 import os
+import queue
 import sys
 import threading
 from typing import Callable, Optional
@@ -40,8 +48,14 @@ KEY_COLOR = (255, 0, 254)          # colour-key for the transparent window backg
 KEY_HEX = "#ff00fe"
 FALLBACK_BG = (24, 22, 20)        # non-Windows: Kelvin sits on a dark tile
 ALPHA_CUTOFF = 110                # colour-key windows have no partial transparency
-SLEEP_AFTER_SECONDS = 10 * 60
+SLEEP_AFTER_SECONDS = 10 * 60     # away from keyboard and mouse this long: Kelvin naps
 POKE_MS = 1200
+CLICK_DELAY_MS = 280              # wait this long before a click counts as a click, not a double-click
+BUBBLE_WRAP = 230
+BUBBLE_BG = "#1f1a14"
+BUBBLE_FG = "#f6efe3"
+BUBBLE_ACCENT = {"brief": "#f2b33d", "approval": "#5b9cf5", "error": "#f87171",
+                 "done": "#34d399", "reply": "#f6efe3", "thinking": "#8a8070"}
 DRAG_THRESHOLD = 4
 PET_MOODS = ("idle", "working", "thinking", "approval", "done", "error", "sleeping")
 MOVE_SECONDS = 7                  # a different move for the same mood after this long
@@ -86,15 +100,34 @@ def next_size(size: str, step: int) -> str:
     return SIZE_ORDER[min(max(i, 0), len(SIZE_ORDER) - 1)]
 
 
-def should_show(mode: str, mood: str, snoozed: bool) -> bool:
-    """Is Kelvin on screen right now?"""
+def should_show(mode: str, mood: str, snoozed: bool, speaking: bool = False) -> bool:
+    """Is Kelvin on screen right now? (speaking: he has something to tell you)"""
     if mode == "off":
         return False
     if mood == "approval":
         return True          # an approval waiting always gets a Kelvin, even when snoozed
     if snoozed:
         return False
-    return mode == "always" or mood in BUSY_MOODS
+    return mode == "always" or mood in BUSY_MOODS or speaking
+
+
+def user_away_seconds() -> Optional[float]:
+    """Seconds since the last keyboard or mouse input (Windows), else None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+        info = LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(info)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+    except (AttributeError, OSError):
+        return None
 
 
 def resize_anchor(x: int, y: int, old: tuple, new: tuple) -> tuple:
@@ -141,9 +174,12 @@ def default_position(screen: tuple, box: Optional[tuple] = None) -> tuple:
     return left + width - w - 24, top + height - h - 64
 
 
-def pet_mood(status, now: Optional[float] = None) -> str:
+def pet_mood(status, now: Optional[float] = None, away: Optional[float] = None) -> str:
+    """Kelvin's mood. away = seconds since your last keyboard/mouse input, when known:
+    he then naps only while you're away, not just because the AIs are quiet."""
     mood = status.mood(now)
-    if mood == "idle" and status.idle_seconds(now) > SLEEP_AFTER_SECONDS:
+    quiet = away if away is not None else status.idle_seconds(now)
+    if mood == "idle" and quiet > SLEEP_AFTER_SECONDS:
         return "sleeping"
     counts = status.counts()
     if mood == "working" and not (counts["pipelines"] or counts["groups"]) and not status.acting(now):
@@ -210,12 +246,20 @@ def _virtual_screen(root) -> tuple:
 class DesktopKelvin:
     """The floating Kelvin window. Tk lives entirely on its own thread."""
 
-    def __init__(self, status, open_ui: Callable[[], None],
+    def __init__(self, status, open_ui: Callable[..., None],
                  set_enabled: Optional[Callable[[bool], None]] = None,
                  transparent: Optional[bool] = None,
-                 on_hidden: Optional[Callable[[str], None]] = None):
+                 on_hidden: Optional[Callable[[str], None]] = None,
+                 notify: Optional[Callable[[str, str], None]] = None,
+                 get_loop: Optional[Callable[[], object]] = None,
+                 has_windows: Optional[Callable[[], bool]] = None,
+                 ask_fn: Optional[Callable] = None):
         self.status = status
         self.open_ui = open_ui
+        self.notify = notify or (lambda title, message: None)
+        self.get_loop = get_loop or (lambda: None)
+        self.has_windows = has_windows or (lambda: False)
+        self.ask_fn = ask_fn
         self.set_enabled = set_enabled or (lambda on: os.environ.__setitem__("KELVIN_DESKTOP_PET", "1" if on else "0"))
         self.on_hidden = on_hidden or (lambda message: None)
         self.transparent = (sys.platform == "win32") if transparent is None else transparent
@@ -234,6 +278,15 @@ class DesktopKelvin:
         self._shown = None
         self._size = None
         self._snooze_until = 0.0
+        # Speech bubble: Says arrive from the server's thread, Tk shows them on its own.
+        self._says: "queue.SimpleQueue" = queue.SimpleQueue()
+        self._bubble = None            # the kelvin_voice.Say on screen
+        self._bubble_win = None
+        self._ask_win = None
+        self._asking = False
+        self._click_job = None
+        if hasattr(status, "watch"):
+            status.watch(self._on_event)
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -259,6 +312,10 @@ class DesktopKelvin:
             # or Tcl aborts when Python later collects them elsewhere.
             import gc
             self._frames.clear()
+            self._bubble_win = self._ask_win = None
+            self.__dict__.pop("_bubble_frame", None)
+            self.__dict__.pop("_bubble_text", None)
+            self.__dict__.pop("_ask_entry", None)
             self.label = self.menu = self.root = None
             gc.collect()
 
@@ -285,6 +342,7 @@ class DesktopKelvin:
         self.menu = tk.Menu(root, tearoff=0)
         self.menu.add_command(label="Kelvin", state="disabled")
         self.menu.add_separator()
+        self.menu.add_command(label="Ask Kelvin…", command=self._open_ask)
         self.menu.add_command(label="Open RAPR AI", command=self._open)
         self.size_var = tk.StringVar(master=root, value=pet_size())
         size_menu = tk.Menu(self.menu, tearoff=0)
@@ -306,7 +364,7 @@ class DesktopKelvin:
             widget.bind("<ButtonPress-1>", self._on_press)
             widget.bind("<B1-Motion>", self._on_drag)
             widget.bind("<ButtonRelease-1>", self._on_release)
-            widget.bind("<Double-Button-1>", lambda e: self._open())
+            widget.bind("<Double-Button-1>", self._on_double)
             widget.bind("<Button-3>", self._on_menu)
             widget.bind("<MouseWheel>", self._on_wheel)       # Windows / macOS
             widget.bind("<Button-4>", lambda e: self._resize_step(1))   # X11
@@ -355,7 +413,7 @@ class DesktopKelvin:
         now = now or time.time()
         if now < self._poke_until:
             return "done"
-        return pet_mood(self.status, now)
+        return pet_mood(self.status, now, away=user_away_seconds())
 
     def _tick(self) -> None:
         if self._stop.is_set():
@@ -367,12 +425,15 @@ class DesktopKelvin:
             if pet_size() != self._size:
                 self._apply_size(pet_size())
             mood = self.current_mood()
-            want = should_show(pet_mode(), mood, time.time() < self._snooze_until)
+            mode, snoozed = pet_mode(), time.time() < self._snooze_until
+            self._take_says(mode, mood, snoozed)
+            want = should_show(mode, mood, snoozed, speaking=self._bubble is not None)
             if want != self._shown:
                 (self.root.deiconify if want else self.root.withdraw)()
                 if want:
                     self.root.attributes("-topmost", True)
                 self._shown = want
+            self._place_popups(want)
             if want:
                 now = time.time()
                 if mood != self._mood:
@@ -412,10 +473,32 @@ class DesktopKelvin:
         if press[4]:
             save_position(*self._dragged_to)
         elif self.status.mood() == "approval":
-            self._open()                      # Kelvin is asking: take the user to it
+            self._open("/#needs")             # Kelvin is asking: take the user to it
         else:
             import time
             self._poke_until = time.time() + POKE_MS / 1000
+            # Wait a moment: a double-click opens RAPR instead.
+            self._cancel_click()
+            self._click_job = self.root.after(CLICK_DELAY_MS, self._on_click)
+
+    def _cancel_click(self) -> None:
+        if self._click_job is not None:
+            try:
+                self.root.after_cancel(self._click_job)
+            except Exception:
+                logger.debug("Couldn't cancel a pending click", exc_info=True)
+            self._click_job = None
+
+    def _on_click(self) -> None:
+        self._click_job = None
+        if self._ask_win is not None:
+            self._close_ask()
+        else:
+            self._open_ask()
+
+    def _on_double(self, e) -> None:
+        self._cancel_click()
+        self._open()
 
     def _on_menu(self, e) -> None:
         try:
@@ -424,9 +507,9 @@ class DesktopKelvin:
             logger.debug("Couldn't update the menu status", exc_info=True)
         self.menu.tk_popup(e.x_root, e.y_root)
 
-    def _open(self) -> None:
+    def _open(self, path: str = "") -> None:
         try:
-            self.open_ui()
+            self.open_ui(path) if path else self.open_ui()
         except Exception as exc:
             logger.warning("Could not open RAPR AI: %s", exc)
 
@@ -453,22 +536,214 @@ class DesktopKelvin:
 
     def _hide_by_user(self) -> None:
         self.close_btn.place_forget()
+        self._close_ask()
+        self._set_bubble(None)
         self.set_enabled(False)
         self.on_hidden("Kelvin is hidden. Bring him back from the tray icon (Kelvin on desktop) or Settings.")
+
+    # -- speaking up ---------------------------------------------------------
+
+    def _on_event(self, data: dict) -> None:
+        """Every broadcast payload (server thread): queue what Kelvin should say."""
+        from helm.kelvin_voice import line_for, takes_back
+        if takes_back(data, self._bubble):
+            self._says.put(None)
+        try:
+            windows = bool(self.has_windows())
+        except Exception:
+            windows = False
+        say = line_for(data, windows)
+        if say is None:
+            return
+        if self._asking and say.kind == "done":
+            return                 # the answer to your question shows as the reply instead
+        self._says.put(say)
+
+    def say(self, say) -> None:
+        """Show a kelvin_voice.Say (any thread)."""
+        self._says.put(say)
+
+    def _take_says(self, mode: str, mood: str, snoozed: bool) -> None:
+        """Tk thread: show what arrived, drop what's gone stale."""
+        while True:
+            try:
+                say = self._says.get_nowait()
+            except queue.Empty:
+                break
+            if say is None:
+                self._set_bubble(None)
+                continue
+            if not should_show(mode, mood, snoozed, speaking=True):
+                # Kelvin is hidden or on a break: only the brief still reaches the desktop.
+                if say.kind == "brief":
+                    self.notify("Kelvin", say.text)
+                continue
+            self._set_bubble(say)
+        if self._bubble is not None and self._bubble.expired():
+            self._set_bubble(None)
+
+    def _set_bubble(self, say) -> None:
+        self._bubble = say
+        if say is None:
+            if self._bubble_win is not None:
+                self._bubble_win.withdraw()
+            return
+        if self.root is None or not hasattr(self.root, "winfo_x"):
+            return                 # no real window (tests)
+        try:
+            self._bubble_window()
+            accent = BUBBLE_ACCENT.get(say.kind, BUBBLE_FG)
+            self._bubble_frame.configure(highlightbackground=accent, highlightcolor=accent)
+            self._bubble_text.configure(text=say.text, cursor="hand2" if say.kind != "thinking" else "")
+        except Exception as exc:
+            logger.debug("Kelvin's bubble failed: %s", exc)
+
+    def _popup(self):
+        import tkinter as tk
+        win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=BUBBLE_BG)
+        return win
+
+    def _bubble_window(self) -> None:
+        if self._bubble_win is not None:
+            return
+        import tkinter as tk
+        win = self._popup()
+        frame = tk.Frame(win, bg=BUBBLE_BG, highlightthickness=2, padx=8, pady=6)
+        frame.pack(fill="both", expand=True)
+        text = tk.Label(frame, bg=BUBBLE_BG, fg=BUBBLE_FG, font=("Segoe UI", 10), justify="left",
+                        wraplength=BUBBLE_WRAP, anchor="w")
+        text.pack(side="left", fill="both", expand=True)
+        close = tk.Label(frame, text="✕", bg=BUBBLE_BG, fg="#b8ad9c", font=("Segoe UI", 9, "bold"),
+                         cursor="hand2", padx=4)
+        close.pack(side="right", anchor="n")
+        text.bind("<ButtonRelease-1>", lambda e: self._bubble_clicked())
+        close.bind("<ButtonRelease-1>", lambda e: self._set_bubble(None))
+        self._bubble_win, self._bubble_frame, self._bubble_text = win, frame, text
+
+    def _bubble_clicked(self) -> None:
+        say = self._bubble
+        if say is None or say.kind == "thinking":
+            return
+        self._set_bubble(None)
+        self._open(say.open_path)
+
+    def _place_popups(self, shown: bool) -> None:
+        """Keep the bubble or the ask box just above Kelvin (below him at the top of the screen)."""
+        if self.root is None or not hasattr(self.root, "winfo_x"):
+            return
+        for win, visible in ((self._ask_win, self._ask_win is not None),
+                             (self._bubble_win, self._bubble is not None and self._ask_win is None)):
+            if win is None:
+                continue
+            if not (shown and visible):
+                if win.winfo_ismapped():
+                    win.withdraw()
+                continue
+            win.update_idletasks()
+            bw, bh = win.winfo_reqwidth(), win.winfo_reqheight()
+            kx, ky = self.root.winfo_x(), self.root.winfo_y()
+            kw, kh = self.root.winfo_width(), self.root.winfo_height()
+            left, top, width, _ = _virtual_screen(self.root)
+            x = min(max(kx + kw - bw, left), left + width - bw)
+            y = ky - bh - 4 if ky - bh - 4 >= top else ky + kh + 4
+            geo = f"+{x}+{y}"
+            if not win.winfo_ismapped():
+                win.deiconify()
+                win.attributes("-topmost", True)
+                if win is self._ask_win:
+                    win.focus_force()
+                    self._ask_entry.focus_set()
+            if geo != getattr(win, "_kelvin_geo", ""):
+                win.geometry(geo)
+                win._kelvin_geo = geo
+
+    # -- asking Kelvin -------------------------------------------------------
+
+    def _open_ask(self) -> None:
+        if self._ask_win is not None or self.root is None:
+            return
+        import tkinter as tk
+        win = self._popup()
+        frame = tk.Frame(win, bg=BUBBLE_BG, highlightthickness=2, highlightbackground="#f2b33d",
+                         highlightcolor="#f2b33d", padx=8, pady=6)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text="Ask Kelvin anything", bg=BUBBLE_BG, fg=BUBBLE_FG,
+                 font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
+        entry = tk.Entry(frame, width=34, font=("Segoe UI", 10), bg="#2b241c", fg=BUBBLE_FG,
+                         insertbackground=BUBBLE_FG, relief="flat")
+        entry.pack(fill="x", pady=(4, 2), ipady=3)
+        tk.Label(frame, text="Enter to send · Esc to close · @codex to pick an AI", bg=BUBBLE_BG,
+                 fg="#8a8070", font=("Segoe UI", 8), anchor="w").pack(fill="x")
+        entry.bind("<Return>", lambda e: self._submit_ask(entry.get()))
+        entry.bind("<Escape>", lambda e: self._close_ask())
+        self._ask_win, self._ask_entry = win, entry
+
+    def _close_ask(self) -> None:
+        win, self._ask_win = self._ask_win, None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                logger.debug("Couldn't close the ask box", exc_info=True)
+
+    def _submit_ask(self, text: str) -> None:
+        text = (text or "").strip()
+        self._close_ask()
+        if not text:
+            return
+        result = self.ask(text)
+        if result is not None:
+            self._set_bubble(result)
+
+    def ask(self, text: str):
+        """Send text to Kelvin on the server's loop; the answer arrives as a bubble.
+        Returns the Say to show right away (a "thinking" or a problem)."""
+        import asyncio
+        from helm.kelvin_voice import Say, ask as default_ask, reply_line
+        loop = self.get_loop()
+        if loop is None:
+            return Say("RAPR is still starting. Ask me again in a moment.", "error", linger=30)
+        self._asking = True
+
+        def _done(fut) -> None:
+            self._asking = False
+            try:
+                self._says.put(reply_line(fut.result()))
+            except Exception as exc:
+                logger.warning("Asking Kelvin failed: %s", exc)
+                self._says.put(Say("I couldn't get an answer. Open RAPR to try there.", "error", linger=60))
+
+        try:
+            future = asyncio.run_coroutine_threadsafe((self.ask_fn or default_ask)(text), loop)
+        except Exception as exc:
+            self._asking = False
+            logger.warning("Asking Kelvin failed: %s", exc)
+            return Say("I couldn't reach RAPR. Open it to try there.", "error", linger=60)
+        future.add_done_callback(_done)
+        return Say("On it…", "thinking")
 
 
 _instance: Optional[DesktopKelvin] = None
 
 
-def start_desktop_kelvin(open_ui: Callable[[], None],
-                         on_hidden: Optional[Callable[[str], None]] = None) -> Optional[DesktopKelvin]:
-    """Start the floating Kelvin (Windows only for now)."""
+def start_desktop_kelvin(open_ui: Callable[..., None],
+                         on_hidden: Optional[Callable[[str], None]] = None,
+                         notify: Optional[Callable[[str, str], None]] = None) -> Optional[DesktopKelvin]:
+    """Start the floating Kelvin (Windows only for now). open_ui(path="") opens RAPR."""
     global _instance
     if sys.platform != "win32":
         return None
     if _instance is None:
+        import helm.state as _st
         from helm.kelvin_status import status
-        _instance = DesktopKelvin(status, open_ui, set_enabled=set_pet_enabled, on_hidden=on_hidden)
+        _instance = DesktopKelvin(status, open_ui, set_enabled=set_pet_enabled, on_hidden=on_hidden,
+                                  notify=notify,
+                                  get_loop=lambda: getattr(_st, "main_loop", None),
+                                  has_windows=lambda: bool(_st.ws_clients))
         _instance.start()
     return _instance
 

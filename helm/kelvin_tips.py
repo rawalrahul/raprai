@@ -4,6 +4,7 @@ helm/kelvin_tips.py — short Windows notifications that explain RAPR is always 
   first-run tip     once ever: where Kelvin lives and how to keep it visible
   window-closed tip when the last RAPR window closes: RAPR keeps running
                     (shown at most WINDOW_CLOSED_MAX times so it never nags)
+  start-on-login    once, when RAPR turns on starting with Windows
 
 State is kept in kelvin_tips.json in the user data folder.
 """
@@ -21,12 +22,16 @@ WINDOW_CLOSED_MAX = 3
 WINDOW_CLOSED_DELAY = 6.0   # ignore page reloads and quick reconnects
 
 FIRST_RUN = ("Kelvin is here",
-             "RAPR AI runs in your system tray, next to the clock. Click ^ and drag Kelvin onto the "
-             "taskbar to keep it in view. Desktop Kelvin: drag him anywhere, scroll over him to "
-             "resize, hover and click ✕ to hide.")
+             "Click Kelvin on your desktop to ask him anything; double-click to open RAPR. Drag him "
+             "anywhere, scroll over him to resize, hover and click ✕ to hide. RAPR also runs in your "
+             "system tray, next to the clock.")
 WINDOW_CLOSED = ("RAPR AI is still running",
                  "Your AIs, schedules and Telegram keep working. Open RAPR again from the tray or "
                  "double-click Kelvin. Quit from the tray menu.")
+
+AUTOSTART_ON = ("Kelvin starts with Windows",
+                "So he's there after a restart too, quietly in the tray and on your desktop. "
+                "Turn it off in the tray menu: Start on Login.")
 
 _shown_closed_this_run = False
 
@@ -55,6 +60,17 @@ def first_run_tip(notify: Callable[[str, str], None]) -> bool:
         return False
     notify(*FIRST_RUN)
     state["first_run"] = True
+    _save(state)
+    return True
+
+
+def autostart_on_tip(notify: Callable[[str, str], None]) -> bool:
+    """Call after helm.autostart.ensure_default() turned start-on-login on (once per PC)."""
+    state = _load()
+    if state.get("autostart_on"):
+        return False
+    notify(*AUTOSTART_ON)
+    state["autostart_on"] = True
     _save(state)
     return True
 

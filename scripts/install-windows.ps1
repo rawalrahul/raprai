@@ -185,6 +185,7 @@ function Install-RaprAI {
   $launch = Join-Path $Home_ 'launch.pyw'
   @"
 # Written by install-windows.ps1. Opens RAPR AI: shows it if it's already running, else starts it.
+# --background (used when RAPR starts with Windows): start it without opening a browser window.
 import os, runpy, sys, urllib.request, webbrowser
 APP = $AppDirPy
 DATA = $DataDirPy
@@ -212,7 +213,10 @@ except Exception:
 os.environ.setdefault('SESSION_CWD', os.path.expanduser('~'))
 os.chdir(APP)
 sys.path.insert(0, APP)
-sys.argv = [os.path.join(APP, 'web_app.py')]
+background = '--background' in sys.argv
+if background:
+    os.environ['RAPR_BACKGROUND'] = '1'
+sys.argv = [os.path.join(APP, 'web_app.py')] + (['--background'] if background else [])
 runpy.run_path(sys.argv[0], run_name='__main__')
 "@ | Set-Content -Path $launch -Encoding UTF8 -ErrorAction Stop
 
@@ -237,6 +241,7 @@ switch (`$cmd) {
     if (`$a -ne 'yes' -and `$a -ne 'all') { 'Nothing removed.'; return }
     foreach (`$x in @(Get-Rapr)) { taskkill /PID `$x.ProcessId /T /F | Out-Null }
     Remove-Item -Force -ErrorAction SilentlyContinue "`$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RAPR AI.lnk", ([Environment]::GetFolderPath('Desktop') + '\RAPR AI.lnk')
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'RAPR AI' -ErrorAction SilentlyContinue
     `$up = [Environment]::GetEnvironmentVariable('Path', 'User'); `$bin = "`$Home_\bin"
     [Environment]::SetEnvironmentVariable('Path', ((`$up -split ';' | Where-Object { `$_ -and `$_ -ne `$bin }) -join ';'), 'User')
     if (`$a -eq 'all') { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `$DataDir }

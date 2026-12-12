@@ -60,6 +60,7 @@ tg_browse_state: dict = {}                      # user_id -> {path, dirs, page}
 # ---------------------------------------------------------------------------
 
 ws_clients: set = set()
+main_loop = None                     # the server's asyncio loop (desktop Kelvin hands questions to it)
 chat_history: list[dict] = []        # recent msgs replayed to new WS clients
 
 # ---------------------------------------------------------------------------
