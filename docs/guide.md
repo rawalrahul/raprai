@@ -28,7 +28,9 @@ For the quick install, see the [README](../README.md#install).
 
 6. *(Optional)* Give your bot Kelvin's face: send `/setuserpic` to **@BotFather**, pick your bot, and upload `frontend2/assets/kelvin/avatar.png`.
 
-> **Desktop Kelvin.** On Windows a small Kelvin sits on your desktop. Drag him anywhere, scroll the mouse wheel over him to resize (small, medium, large), hover and click ✕ to hide him, or right-click for *Hide for 1 hour* and *Show → Only while AI works* (he then appears only when an AI is working or needs your approval). The same choices are in the tray menu (**Kelvin on desktop**) and **Settings → Personalization**.
+> **Kelvin, always around.** On Windows RAPR starts quietly when you sign in (tray menu: **Start on Login**; set `RAPR_NO_AUTOSTART=1` in `.env` to never turn it on by itself), so Kelvin is there after a restart too. He stays awake while you're at your PC and only naps after 10 minutes without keyboard or mouse. He speaks up in a speech bubble when something is for you: your brief and check-ins, approvals, and finished work or errors while RAPR's window is closed. Click the bubble to open that part of RAPR. **Click Kelvin to ask him anything** (or `@codex …` to pick the AI); the session you have open answers, or Kelvin picks an AI, and the answer appears in his bubble.
+>
+> **Desktop Kelvin.** On Windows a small Kelvin sits on your desktop. Double-click him to open RAPR. Drag him anywhere, scroll the mouse wheel over him to resize (small, medium, large), hover and click ✕ to hide him, or right-click for *Hide for 1 hour* and *Show → Only while AI works* (he then appears only when an AI is working or needs your approval). The same choices are in the tray menu (**Kelvin on desktop**) and **Settings → Personalization**.
 
 > **Kelvin stickers.** Kelvin, the RAPR AI penguin, can also send a sticker when a long task or pipeline finishes, when a run fails, and alongside approval requests. It's off by default: turn on **Settings → Personalization → Kelvin stickers on Telegram**.
 

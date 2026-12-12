@@ -54,6 +54,7 @@ class KelvinStatus:
         self._done_until = 0.0
         self._error_until = 0.0
         self._listeners: list[Callable[[str, Optional[dict]], None]] = []
+        self._watchers: list[Callable[[dict], None]] = []
         self._last_mood = "idle"
 
     # -- input ---------------------------------------------------------------
@@ -64,6 +65,11 @@ class KelvinStatus:
             self._observe(data)
         except Exception:
             logger.debug("Kelvin status: couldn't read an event", exc_info=True)
+        for fn in list(self._watchers):
+            try:
+                fn(data)
+            except Exception:
+                logger.debug("Kelvin status: a watcher failed", exc_info=True)
 
     def _observe(self, data: dict) -> None:
         kind = data.get("type")
@@ -178,6 +184,10 @@ class KelvinStatus:
     def subscribe(self, fn: Callable[[str, Optional[dict]], None]) -> None:
         """fn(mood, new_approval_or_None) runs whenever the mood changes or an approval arrives."""
         self._listeners.append(fn)
+
+    def watch(self, fn: Callable[[dict], None]) -> None:
+        """fn(payload) runs for every broadcast payload (desktop Kelvin's speech bubble)."""
+        self._watchers.append(fn)
 
     def tick(self) -> None:
         """Call periodically so timed moods (done, error) expire on screen."""
