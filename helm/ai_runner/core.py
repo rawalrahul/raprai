@@ -990,6 +990,39 @@ async def _self_heal_with_skill(ai: str, sess: dict, text: str, safe_text: str,
 # Error Recovery — dispatch with retry + fallback AI switching
 # ---------------------------------------------------------------------------
 
+async def _run_native_computer_use(ai: str, sess: dict, safe_text: str,
+                                   cwd: str, sid: str) -> str | None:
+    """Run a Tier 2 computer-use runner; None when this AI/model has none."""
+    model = sess.get("model")
+    if ai in ("ollama", "local_ai"):
+        # Free: a vision model on this PC. Models that can't see the screen
+        # go on to the Tier 1 path.
+        from helm.computer_runners import local_native
+        if not local_native.can_run(ai, model):
+            return None
+    elif ai not in ("claude", "gemini", "codex", "openai"):
+        return None
+
+    from helm.computer_runners.base import primary_display_size
+    display_w, display_h = primary_display_size()
+    await push_thinking(True, ai, session_id=sid)
+    try:
+        if ai == "claude":
+            from helm.computer_runners import claude_native
+            return await claude_native.run(safe_text, cwd, sid, display_w, display_h,
+                                           model=model)
+        if ai == "gemini":
+            from helm.computer_runners import gemini_native
+            return await gemini_native.run(safe_text, cwd, sid, model=model)
+        if ai in ("codex", "openai"):
+            from helm.computer_runners import openai_native
+            return await openai_native.run(safe_text, cwd, sid, model=model)
+        from helm.computer_runners import local_native
+        return await local_native.run(ai, safe_text, cwd, sid, model=model)
+    finally:
+        await push_thinking(False, ai, session_id=sid)
+
+
 async def _run_single_ai(ai: str, sess: dict, text: str, safe_text: str,
                          cwd: str, terminal, source: str, sid: str,
                          snapshot_dir, handle_diff) -> str:
@@ -1001,36 +1034,21 @@ async def _run_single_ai(ai: str, sess: dict, text: str, safe_text: str,
     # ── Tier 2 native computer-use runners ─────────────────────────────────
     # When COMPUTER_USE=true AND COMPUTER_USE_TIER2=true AND the selected
     # AI has its API key, bypass the CLI path entirely and use the
-    # provider's direct API with vision + function calling. Screenshots
+    # provider's direct API with vision + function calling (or, for free,
+    # a local vision model through Ollama / a local server). Screenshots
     # are attached inline after every action, so latency drops to ~1-3s
     # per turn vs 5-15s for the CLI path. Falls through to Tier 1 on error.
+    native_output = None
     try:
         from helm.computer_runners import should_use_tier2
         if should_use_tier2(ai):
-            from helm.computer_runners.base import primary_display_size
-            display_w, display_h = primary_display_size()
-            await push_thinking(True, ai, session_id=sid)
-            try:
-                if ai == "claude":
-                    from helm.computer_runners import claude_native
-                    return await claude_native.run(
-                        safe_text, cwd, sid, display_w, display_h,
-                        model=sess.get("model"),
-                    )
-                if ai == "gemini":
-                    from helm.computer_runners import gemini_native
-                    return await gemini_native.run(
-                        safe_text, cwd, sid, model=sess.get("model"),
-                    )
-                if ai in ("codex", "openai"):
-                    from helm.computer_runners import openai_native
-                    return await openai_native.run(
-                        safe_text, cwd, sid, model=sess.get("model"),
-                    )
-            finally:
-                await push_thinking(False, ai, session_id=sid)
+            native_output = await _run_native_computer_use(ai, sess, safe_text, cwd, sid)
     except Exception:
         logger.exception("Tier 2 computer runner failed; falling back to Tier 1")
+    if native_output is not None:
+        # The runners return their final answer; show it like any other reply.
+        await push_message("assistant", native_output, ai=ai, source=source, session_id=sid)
+        return native_output
 
     if ai == "claude":
         from .claude import run_claude

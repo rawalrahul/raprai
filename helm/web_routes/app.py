@@ -395,6 +395,7 @@ _SETTINGS_KEYS = [
     "PIPELINE_CONTEXT_THRESHOLD",
     "LOCAL_AI_URL",
     "LOCAL_AI_MODEL",
+    "LOCAL_AI_VISION",
     "BUDGET_ENABLED",
     "BUDGET_DAILY_GEMINI_USD",
     "BUDGET_DAILY_OPENAI_USD",
@@ -413,8 +414,11 @@ _SETTINGS_KEYS = [
     "GROUP_CONTEXT_OFFLINE_SHARE",
     # Computer Use (desktop control via pyautogui / mss / pygetwindow)
     "COMPUTER_USE",
-    # Computer Use Tier 2 — native API runners (Claude / Gemini / OpenAI)
+    # Computer Use Tier 2 — native API runners (Claude / Gemini / OpenAI, or
+    # free on a local vision model through Ollama / a local server)
     "COMPUTER_USE_TIER2",
+    # How a local model gives screen positions: auto | pixels | 1000
+    "COMPUTER_USE_COORDS",
     # OmniParser — vision element detection (heavy ML deps, opt-in)
     "OMNIPARSER_ENABLED",
 ]

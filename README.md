@@ -69,7 +69,7 @@ An assistant from one AI company sees that company's connectors, runs that compa
 
 **Coding agents** (they use your own sign-in): Claude Code · Codex · Antigravity · Copilot CLI · Grok · Cursor · OpenCode · Droid · Qwen Code · Kiro (Amazon Q) · Aider · Goose · Kilo Code · OpenClaw · Open Interpreter
 
-**Free and local:** Claude Code and Codex on a local model through Ollama, plus Ollama on its own
+**Free and local:** Claude Code and Codex on a local model through Ollama, plus Ollama on its own. Ollama with Qwen3-VL can also drive your screen for free ([computer use](docs/guide.md#computer-use-let-an-ai-drive-your-screen))
 
 **Models through an API key:** Groq · OpenRouter · GitHub Models · LM Studio and any OpenAI-compatible server
 
