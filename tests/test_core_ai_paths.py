@@ -365,6 +365,55 @@ def test_native_computer_use_skips_the_cli(rapr, monkeypatch):
     assert rapr.calls("claude") == []
 
 
+def test_native_computer_use_reply_is_shown_in_the_chat(rapr, monkeypatch):
+    import helm.computer_runners as cr
+    import helm.computer_runners.base as base
+    import helm.computer_runners.claude_native as native
+    monkeypatch.setattr(cr, "should_use_tier2", lambda ai: ai == "claude")
+    monkeypatch.setattr(base, "primary_display_size", lambda: (1280, 800))
+
+    async def run(text, cwd, sid, w, h, model=None):
+        return "The calculator is open."
+    monkeypatch.setattr(native, "run", run)
+    rapr.send("open the calculator", rapr.session("claude"))
+    assert ("assistant", "The calculator is open.") in rapr.messages()
+
+
+def test_free_computer_use_runs_on_a_local_vision_model(rapr, monkeypatch):
+    import helm.computer_runners as cr
+    import helm.computer_runners.base as base
+    import helm.computer_runners.local_native as local
+    import helm.ai_runner.ollama as ollama
+    monkeypatch.setattr(cr, "should_use_tier2", lambda ai: ai == "ollama")
+    monkeypatch.setattr(base, "primary_display_size", lambda: (1280, 800))
+    seen = {}
+
+    async def run(ai, text, cwd, sid, model=None):
+        seen["ai"], seen["model"] = ai, model
+        return "Opened the calculator on qwen3-vl."
+    monkeypatch.setattr(local, "run", run)
+
+    async def agent(sess, text, source, sid):
+        raise AssertionError("the Tier 1 Ollama agent should not run")
+    monkeypatch.setattr(ollama, "_run_ollama_agent", agent)
+
+    out = rapr.send("open the calculator", rapr.session("ollama", model="qwen3-vl:8b"))
+    assert out == "Opened the calculator on qwen3-vl."
+    assert seen == {"ai": "ollama", "model": "qwen3-vl:8b"}
+
+
+def test_an_ollama_model_that_cannot_see_keeps_the_usual_path(rapr, monkeypatch):
+    import helm.computer_runners as cr
+    import helm.ai_runner.ollama as ollama
+    monkeypatch.setattr(cr, "should_use_tier2", lambda ai: ai == "ollama")
+
+    async def agent(sess, text, source, sid):
+        return "Hi from Ollama"
+    monkeypatch.setattr(ollama, "_run_ollama_agent", agent)
+    out = rapr.send("hello", rapr.session("ollama", model="llama3.1"))
+    assert out == "Hi from Ollama"
+
+
 def test_if_native_computer_use_breaks_the_cli_takes_over(rapr, monkeypatch):
     import helm.computer_runners as cr
 

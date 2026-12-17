@@ -1123,11 +1123,21 @@ Example:
         </div>
         <div class="settings-row">
           <label>Fast desktop control (native API)
-            <small>Use direct provider API (Claude / Gemini / OpenAI) with vision and screenshots after every action. ~5x faster than CLI path. Requires the matching API key.</small>
+            <small>Use direct provider API (Claude / Gemini / OpenAI) with vision and screenshots after every action. ~5x faster than CLI path. Requires the matching API key. Free on this PC with Ollama and a vision model such as qwen3-vl (<code>ollama pull qwen3-vl</code>), or a local server with "Local AI can see images" on.</small>
           </label>
           <select class="settings-input" id="st-COMPUTER_USE_TIER2" style="width:auto">
             <option value="false">Off</option>
             <option value="true">On</option>
+          </select>
+        </div>
+        <div class="settings-row">
+          <label>Local model screen positions
+            <small>How a local model says where to click. Auto knows Qwen3-VL (a 0 to 1000 grid); pick Pixels or 0 to 1000 if clicks land in the wrong place.</small>
+          </label>
+          <select class="settings-input" id="st-COMPUTER_USE_COORDS" style="width:auto">
+            <option value="auto">Auto</option>
+            <option value="pixels">Pixels</option>
+            <option value="1000">0 to 1000</option>
           </select>
         </div>
         <div class="settings-row">
@@ -1322,6 +1332,15 @@ Example:
                 <small>Use the model name shown by your local server</small>
               </label>
               <input class="settings-input wide" type="text" id="st-LOCAL_AI_MODEL" placeholder="local-model">
+            </div>
+            <div class="settings-row" style="padding:0">
+              <label>Local AI can see images
+                <small>Turn on when the model sees screenshots (Holo3.1, UI-TARS, Qwen3-VL…), for free computer use</small>
+              </label>
+              <select class="settings-input" id="st-LOCAL_AI_VISION" style="width:auto">
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
             </div>
             <button class="settings-save-btn" onclick="saveSettings()" style="font-size:11px;padding:5px 12px;align-self:flex-start">Save LLM Provider Settings</button>
           </div>

@@ -58,6 +58,7 @@ def _chat(payload: dict, timeout: int) -> dict:
 _OLLAMA_TOOL_SUPPORT: dict[str, bool] = {
     "qwen2.5":          True,
     "qwen3":            True,
+    "qwen3-vl":         True,   # vision + tools: recommended for free computer use
     "llama3.1":         True,
     "llama3.2":         True,
     "llama3.3":         True,
@@ -97,6 +98,7 @@ _OLLAMA_TOOL_SUPPORT: dict[str, bool] = {
 # Vision-capable models — can receive base64 images in messages
 _OLLAMA_VISION_SUPPORT: dict[str, bool] = {
     "llama3.2-vision":  True,
+    "qwen3-vl":         True,   # vision + tools — recommended for computer use
     "mistral-small3.1": True,   # vision + tools — preferred for computer use
     "mistral-small3.2": True,   # vision + tools — preferred for computer use
     "qwen2-vl":         True,
@@ -218,8 +220,8 @@ def _ollama_system_prompt(cwd: str, skill_content: str = "", user_prompt: str = 
                     "without seeing the screen. Use computer_screenshot only when "
                     "you need to extract text (OCR will be attempted automatically).\n"
                     "For full Computer Use (vision + tool calling in one model), use "
-                    "mistral-small3.1 — most other Ollama vision models (llama3.2-vision, "
-                    "qwen2.5vl) cannot call tools.\n"
+                    "qwen3-vl or mistral-small3.1 — most other Ollama vision models "
+                    "(llama3.2-vision, qwen2.5vl) cannot call tools.\n"
                 )
     except Exception:
         logger.debug("Couldn't add the desktop-control note to the prompt", exc_info=True)
@@ -377,8 +379,8 @@ async def _run_ollama_agent(sess: dict, text: str, source: str, sid: str) -> str
     _cu_on = is_computer_use_enabled()
     if tool_support is False:
         if _cu_on:
-            # Computer Use needs BOTH vision + tools. On Ollama only the
-            # mistral-small3.x family carries both tags; the popular vision
+            # Computer Use needs BOTH vision + tools. On Ollama qwen3-vl and
+            # the mistral-small3.x family carry both tags; older vision
             # models (llama3.2-vision, qwen2.5vl, minicpm-v) are vision-only
             # and Ollama's /api/chat rejects any request that includes tools.
             await push_message(
@@ -386,8 +388,8 @@ async def _run_ollama_agent(sess: dict, text: str, source: str, sid: str) -> str
                 f"⚠️ **{model}** is vision-capable but does NOT support tool calling on Ollama, "
                 f"so Computer Use (and all file tools) cannot work with it.\n"
                 f"Computer Use needs a model with BOTH vision **and** tools. "
-                f"Switch via `/model` to **`mistral-small3.1`** (or `mistral-small3.2`), "
-                f"then `ollama pull mistral-small3.1`.",
+                f"Switch via `/model` to **`qwen3-vl`** (or `mistral-small3.1`), "
+                f"then `ollama pull qwen3-vl`.",
                 source=source, session_id=sid,
             )
         else:
@@ -501,13 +503,13 @@ async def _run_ollama_agent(sess: dict, text: str, source: str, sid: str) -> str
                 await push_message(
                     "system",
                     f"⚠️ **{model}** rejected tool calls (`{api_error.strip()}`), so Computer Use "
-                    f"cannot run. Switch via `/model` to **`mistral-small3.1`** "
-                    f"(vision + tools) and `ollama pull mistral-small3.1`.",
+                    f"cannot run. Switch via `/model` to **`qwen3-vl`** "
+                    f"(vision + tools) and `ollama pull qwen3-vl`.",
                     source=source, session_id=sid,
                 )
                 final_output = (
                     f"Computer Use is unavailable: **{model}** does not support tool calling "
-                    f"on Ollama. Use a vision+tools model like `mistral-small3.1`."
+                    f"on Ollama. Use a vision+tools model like `qwen3-vl`."
                 )
                 break
             cli_text = inject_skill_prefix(text, ai=sess.get("ai", "ollama"))

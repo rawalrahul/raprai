@@ -508,6 +508,20 @@ The AIs work at the same time, each in its own copy of your project, while you w
 
 ---
 
+## Computer use (let an AI drive your screen)
+
+Turn on **Settings → Computer Use → Enabled** and an AI can move the mouse, type, press keys and open apps on this computer. Pick **Fast desktop control** too and it gets a fresh screenshot after every step instead of going through its command-line tool, which is several times faster.
+
+Fast desktop control works with an API key for Claude, Gemini or OpenAI, or **for free on a model that runs on your own computer**, so nothing is paid for and the screen never leaves it. That's RAPR's free answer to paid screen agents like OpenAI's Skydive:
+
+1. Install [Ollama](https://ollama.com) and pull a model that can both see and call tools: `ollama pull qwen3-vl` (about 6 GB; `qwen3-vl:4b` for smaller machines, `qwen3-vl:30b` for stronger ones). `mistral-small3.1` works too.
+2. Start an Ollama session with that model (`/model qwen3-vl`) and tell it what to do: "open Settings and turn on dark mode".
+3. Prefer LM Studio, llama.cpp or vLLM? Serve a computer-use model there (Holo3.1, UI-TARS…), set it as **Local AI** under LLM Provider Setup and turn on **Local AI can see images**.
+
+Talk to it instead of typing with the composer's voice button: the free local voice (your browser's or Whisper on this PC, with Kokoro reading the replies) hands your words to the session.
+
+How it works: the screenshot is scaled down to 1280 px wide (`COMPUTER_USE_LOCAL_MAX_WIDTH`) and only the latest two stay in the conversation, so small models keep up. Qwen3-VL answers with positions on a 0 to 1000 grid, other models in pixels; RAPR turns both into real screen positions. If clicks land in the wrong place, set **Local model screen positions** to Pixels or 0 to 1000. Before it sends, posts, buys, pays or deletes anything, the AI is told to stop and ask you. Move the mouse into a screen corner to stop it at once.
+
 ## WhatsApp
 
 Free WhatsApp control through [neonize](https://github.com/krypton-byte/neonize) (whatsmeow): RAPR joins your WhatsApp as a linked device, the same way WhatsApp Web does. No Meta developer account, no per-message fees.
