@@ -72,21 +72,15 @@ async def action_callback(update, context):
             if resume_sid and resume_sid in _st.sessions:
                 # Resume a stopped session with a (possibly different) AI
                 sess = _st.sessions[resume_sid]
-                sess["ai"]     = ai_key
+                from helm.ai_switch import become, leave
+                await leave(sess)
+                become(sess, ai_key)
                 sess["status"] = "running"
-                sess["claude_msgs"] = []
-                if ai_key == "claude":
-                    sess["emoji"] = "🤖"; sess["color"] = "#f59e0b"
-                elif ai_key and ai_key in _st.integrations:
-                    info = _st.integrations[ai_key]
-                    sess["emoji"] = info["emoji"]; sess["color"] = info["color"]
-                else:
-                    sess["emoji"] = "🐚"; sess["color"] = "#6b7280"
                 # Restart terminal
                 sess["terminal"].stop()
                 t = TerminalSession()
                 if ai_key is None:
-                    t.launch()
+                    t.launch(sess["cwd"])
                 sess["terminal"] = t
                 _st.focused_id = resume_sid
             else:
@@ -154,6 +148,8 @@ async def action_callback(update, context):
                 kill_session_proc(sess)
                 sess["terminal"].stop()
                 await emit_session_end_summary(sess, ended_as="deleted", source="telegram")
+                from helm import message_queue
+                message_queue.clear(sess)
                 sid  = sess["id"]
                 name = sess["name"]
                 # Cache CWD so late-arriving messages still log to the right file
@@ -161,6 +157,8 @@ async def action_callback(update, context):
                 del _st.sessions[sid]
                 _st.focused_id = (max(_st.sessions, key=lambda k: _st.sessions[k]["last_used"],
                                       default=None) if _st.sessions else None)
+                from helm import project_git
+                await project_git.session_closed(sess)
                 await push_state()
                 await query.edit_message_text(
                     f"🗑️ *{name}* deleted. Sessions:",

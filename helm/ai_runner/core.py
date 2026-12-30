@@ -17,6 +17,7 @@ from typing import Optional
 from helm.subprocess_utils import hidden_kwargs
 
 import helm.state as _st
+from helm import ai_switch, message_queue, turn_changes, usage_limit
 from helm.broadcast import broadcast, push_agent_error, push_message, push_state, push_thinking
 from helm.config import CLAUDE_TIMEOUT, INTEGRATION_TIMEOUT, logger
 from helm.session_mgr import record_usage_task
@@ -571,7 +572,10 @@ def run_ai_popen(cmd: list[str], cwd: str, name: str, sess: dict,
         stdout = _ANSI_ESC_RE.sub('', stdout).strip()
         stderr = _ANSI_ESC_RE.sub('', stderr).strip()
 
+        if proc.returncode != 0 and sess.pop("_user_killed", None):
+            return "(stopped)"   # by you: not an error to retry or hand to another AI
         if proc.returncode != 0:
+            sess["_run_failed"] = True
             parts = [p for p in [stdout, stderr] if p]
             raw = "\n".join(parts) if parts else f"({name} exited {proc.returncode})"
             if ("oauth token has expired" in raw.lower()
@@ -602,19 +606,27 @@ def kill_session_proc(sess: dict) -> None:
         except OSError:
             pass
         sess["proc"] = None
-        # Tell streaming wrappers this was a deliberate stop — they must not
+        # Tell the runners this was a deliberate stop — they must not
         # treat it as a stream failure or fall back to a blocking re-run.
         sess["_user_killed"] = True
+    message_queue.pause(sess)   # you called this off: don't send what was waiting behind it
 
 
 _kill_session_proc = kill_session_proc  # legacy alias
 
 
 async def process_message(text: str, source: str = "web",
-                          session_id: Optional[str] = None) -> str:
+                          session_id: Optional[str] = None,
+                          queue: bool = False, from_queue: bool = False,
+                          again: bool = False) -> str:
     """
     Route `text` to the given session (or focused session if session_id is None).
     Returns the response string. Broadcasts to all WS clients.
+
+    queue: when the session is busy, wait in line (helm/message_queue.py) rather
+    than being refused; the reply comes back once the message has run.
+    from_queue: it has waited, and its turn is now.
+    again: its first run was cut off by a usage limit.
     """
     from helm.file_tracker import snapshot_dir, handle_diff
 
@@ -639,7 +651,9 @@ async def process_message(text: str, source: str = "web",
 
     # ── Per-session lock — prevent concurrent web + Telegram races ────────
     _sess_lock = sess.get("_lock")
-    if _sess_lock and _sess_lock.locked():
+    if queue and message_queue.should_wait(sess):
+        return await message_queue.wait_turn(sess, text, source)
+    if _sess_lock and _sess_lock.locked() and not from_queue:
         msg = f"⏳ **{sess['name']}** is already processing a task. Please wait."
         await push_message("system", msg, source=source, session_id=sid)
         return msg
@@ -688,6 +702,8 @@ async def process_message(text: str, source: str = "web",
     # Acquire per-session lock to serialise concurrent messages safely
     if _sess_lock:
         await _sess_lock.acquire()
+    if queue:
+        sess["_queue_paused"] = False   # a new message carries on with the ones on hold
 
     task_started_at = time.time()
     sess["last_used"] = task_started_at
@@ -712,16 +728,26 @@ async def process_message(text: str, source: str = "web",
         _detect_correction(text, sess, ai, _clf.get("task_type", "unknown"))
 
     safe_text = base_prompt(text, ai, _clf, background=_background)
+    if again:
+        safe_text = usage_limit.AGAIN_NOTE + safe_text
+
+    turn = await turn_changes.begin(sess, text, source)
+    sess.pop("_user_killed", None)   # a stop meant for an earlier run
 
     output = ""  # safe default — overwritten in every branch below
     actual_ai = ai  # tracks which AI actually produced the output (may change on fallback)
+    limit_until = None  # set when the AI ran out of usage and this message should wait for it
     try:
         # ── Dispatch with retry + fallback ─────────────────────────────────
         output, actual_ai = await _dispatch_with_recovery(
             ai=ai, sess=sess, text=text, safe_text=safe_text,
             cwd=cwd, terminal=terminal, source=source, sid=sid,
             snapshot_dir=snapshot_dir, handle_diff=handle_diff,
+            may_wait=(queue or from_queue) and not _background,
         )
+        limit_until = sess.pop("_limit_until", None)
+        if not limit_until:
+            ai_switch.remember(sess, actual_ai, text, output)
 
     finally:
         started = sess.get("task_start") if sess else None
@@ -741,7 +767,7 @@ async def process_message(text: str, source: str = "web",
                           input_tokens=_tok_in, output_tokens=_tok_out)
 
         task_finished(_task_id, _clf, text=text, ai=actual_ai, sess=sess, sid=sid, output=output,
-                      success=bool(output) and not _is_infra_failure(output), elapsed=elapsed,
+                      success=bool(output) and not limit_until and not _is_infra_failure(output), elapsed=elapsed,
                       tok_in=_tok_in, tok_out=_tok_out)
 
         # Audit: log any destructive file commands in the AI output
@@ -761,18 +787,26 @@ async def process_message(text: str, source: str = "web",
                 await check_and_compact(sess, source=source)
             except Exception as _ctx_err:
                 logger.warning("Context compaction failed: %s", _ctx_err)
+        await turn_changes.finish(sess, turn, source)
         sess["busy"]       = False
         sess["task_start"] = None
+        if limit_until:
+            sess["_queue_until"] = limit_until   # nothing else starts before the reset
+            sess["_limit_hit"] = True
         if _sess_lock and _sess_lock.locked():
             _sess_lock.release()
+        message_queue.task_ended(sess, failed=_is_failure(output))
         await push_state()  # flip session back to idle
         await tg_progress_notify(sess, output, elapsed, source, prompt_text=text)
         from .helpers import mirror_to_chat_apps
         await mirror_to_chat_apps(sess, output, source, prompt_text=text)
-        if not _is_failure(output):
+        if not limit_until and not _is_failure(output):
             from helm.kelvin_stickers import done_sticker_for_task
             done_sticker_for_task(elapsed, output, source)
 
+    if limit_until and not from_queue:       # a queued message is put back by the queue itself
+        sess.pop("_limit_hit", None)
+        return await message_queue.hold_for_limit(sess, text, source)
     return output
 
 
@@ -1031,6 +1065,8 @@ async def _run_single_ai(ai: str, sess: dict, text: str, safe_text: str,
     Raises no exceptions — errors are returned as string output.
     """
     sess["last_task_cwd"] = cwd   # see mention_router: has the session moved folder since?
+    sess.pop("_run_failed", None)
+    safe_text = ai_switch.catch_up(sess, ai) + safe_text   # what you discussed with another AI
     # ── Tier 2 native computer-use runners ─────────────────────────────────
     # When COMPUTER_USE=true AND COMPUTER_USE_TIER2=true AND the selected
     # AI has its API key, bypass the CLI path entirely and use the
@@ -1079,15 +1115,32 @@ async def _run_single_ai(ai: str, sess: dict, text: str, safe_text: str,
 
 async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str,
                                    cwd: str, terminal, source: str, sid: str,
-                                   snapshot_dir, handle_diff) -> tuple[str, str]:
+                                   snapshot_dir, handle_diff,
+                                   may_wait: bool = False) -> tuple[str, str]:
     """Dispatch with retry logic and automatic AI fallback.
 
-    Returns (output, actual_ai_used).
+    Returns (output, actual_ai_used). An AI that is out of usage isn't retried: another
+    one takes over. may_wait: when none can (or switching is off), set sess["_limit_until"]
+    to the first reset; the caller sends the message again then.
     """
+    resets: list[float] = []      # when the AIs that are out of usage can work again
+
+    def _failed(name: str, out: str) -> bool:
+        if name != "ollama" and usage_limit.limit_text(out, bool(sess.get("_run_failed"))):
+            until = usage_limit.wait_until(name, out, bool(sess.get("_run_failed")))
+            if until:
+                resets.append(until)
+            return True
+        return _is_failure(out)
+
+    def _wait() -> tuple[str, str]:
+        sess["_limit_until"] = min(resets)
+        return f"⏳ {ai} is waiting for its usage limit until {usage_limit.clock(min(resets))}.", ai
+
     from helm.acp_session import is_acp, run_turn as _acp_turn
     if is_acp(ai):
         # An ACP agent: its reply is the output; permission questions go to approvals.
-        output = await _acp_turn(sess, safe_text, sid, sess.get("name", ai))
+        output = await _acp_turn(sess, ai_switch.catch_up(sess, ai) + safe_text, sid, sess.get("name", ai))
         await push_message("assistant", output, ai=ai, source=source, session_id=sid)
         return output, ai
 
@@ -1112,6 +1165,7 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
     # ── Retry loop with the primary AI ──────────────────────────────────
     last_output = ""
     max_retries = _max_retries()
+    why = f"failed after {max_retries} attempts"
     for attempt in range(1, max_retries + 1):
         logger.info("AI dispatch attempt %d/%d for %s", attempt, max_retries, ai)
         last_output = await _run_single_ai(
@@ -1119,9 +1173,12 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
             snapshot_dir, handle_diff,
         )
 
-        if not _is_failure(last_output):
+        if not _failed(ai, last_output):
             # Success
             return last_output, ai
+        if usage_limit.limit_text(last_output, bool(sess.get("_run_failed"))):
+            why = "reached its usage limit"
+            break      # trying again right away can't help
 
         # Failed — notify user of retry (unless last attempt)
         if attempt < max_retries:
@@ -1135,12 +1192,14 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
             await asyncio.sleep(RETRY_DELAY)
 
     # ── All retries exhausted — find a fallback AI ──────────────────────
-    logger.warning("AI %s failed all %d attempts. Searching for fallback…", ai, max_retries)
+    logger.warning("AI %s %s. Searching for fallback…", ai, why)
 
     # Check if auto-switch is enabled
     if not _auto_switch_enabled():
+        if may_wait and resets:
+            return _wait()
         fail_msg = (
-            f"❌ **{ai}** failed after {max_retries} attempts. "
+            f"❌ **{ai}** {why}. "
             f"Auto-switch is disabled in settings.\n\n"
             f"Last error:\n{last_output[:500]}"
         )
@@ -1151,9 +1210,11 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
     fallback_list = await asyncio.to_thread(_find_available_ais, ai)
 
     if not fallback_list:
-        # No fallback available — deliver the error as-is
+        # No fallback available — wait for the reset, or deliver the error as-is
+        if may_wait and resets:
+            return _wait()
         fail_msg = (
-            f"❌ **{ai}** failed after {max_retries} attempts and no other AI is available.\n\n"
+            f"❌ **{ai}** {why} and no other AI is available.\n\n"
             f"Last error:\n{last_output[:500]}"
         )
         await push_message("system", fail_msg, source=source, session_id=sid)
@@ -1164,15 +1225,15 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
 
     # Notify user about the switch
     switch_msg = (
-        f"🔄 **{ai}** failed after {max_retries} attempts. "
+        f"🔄 **{ai}** {why}. "
         f"Automatically switching to **{fallback_ai}** to complete your task…"
     )
     await push_message("system", switch_msg, source=source, session_id=sid)
     logger.info("Switching from %s to fallback AI: %s", ai, fallback_ai)
 
     # Temporarily switch session AI for the fallback dispatch
-    original_ai = sess["ai"]
-    sess["ai"] = fallback_ai
+    original = ai_switch.identity(sess)
+    ai_switch.become(sess, fallback_ai)
 
     try:
         fallback_output = await _run_single_ai(
@@ -1180,17 +1241,17 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
             snapshot_dir, handle_diff,
         )
 
-        if _is_failure(fallback_output):
+        if _failed(fallback_ai, fallback_output):
             # Fallback also failed — try remaining AIs
             for backup_ai in fallback_list[1:]:
                 backup_msg = f"🔄 **{fallback_ai}** also failed. Trying **{backup_ai}**…"
                 await push_message("system", backup_msg, source=source, session_id=sid)
-                sess["ai"] = backup_ai
+                ai_switch.become(sess, backup_ai)
                 fallback_output = await _run_single_ai(
                     backup_ai, sess, text, safe_text, cwd, terminal, source, sid,
                     snapshot_dir, handle_diff,
                 )
-                if not _is_failure(fallback_output):
+                if not _failed(backup_ai, fallback_output):
                     # Notify about permanent switch
                     done_msg = (
                         f"✅ Task completed by **{backup_ai}** (original AI: {ai}). "
@@ -1201,7 +1262,10 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
                     return fallback_output, backup_ai
 
             # ALL AIs failed
-            sess["ai"] = original_ai  # restore original
+            sess.update(original)
+            if may_wait and resets:
+                await push_state()
+                return _wait()
             all_fail_msg = (
                 f"❌ All available AIs failed. Last error from **{fallback_list[-1]}**:\n"
                 f"{fallback_output[:500]}"
@@ -1222,7 +1286,7 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
 
     except Exception as exc:
         logger.error("Fallback AI %s raised exception: %s", fallback_ai, exc)
-        sess["ai"] = original_ai  # restore original
+        sess.update(original)
         await push_state()
         error_msg = f"❌ Fallback to **{fallback_ai}** failed with error: {exc}"
         await push_message("system", error_msg, source=source, session_id=sid)

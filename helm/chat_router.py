@@ -168,5 +168,5 @@ async def handle(channel: str, text: str) -> list[str]:
         if routed is not None:
             return [routed]
         return ["No session is focused.\n\n" + sessions_text()]
-    reply = await process_message(text, source=channel)
+    reply = await process_message(text, source=channel, queue=True)
     return [reply or "(no output)"]

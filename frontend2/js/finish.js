@@ -236,6 +236,8 @@ function _renderAcpMenu(agents) {
   agents.forEach(a => {
     const b = _el('button', 'ai-menu-item acp-menu-item', 'New: ' + a.name + ' (ACP)');
     b.setAttribute('role', 'menuitem');
+    b.dataset.acp = 'acp:' + a.id;
+    b.dataset.name = a.name;
     b.addEventListener('click', () => { cmd('new_session:acp:' + a.id); closeAiMenu(); });
     anchor.parentNode.insertBefore(b, anchor.nextSibling);
   });

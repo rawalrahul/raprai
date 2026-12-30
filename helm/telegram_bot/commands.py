@@ -183,7 +183,8 @@ async def tg_clear(update, context):
     sess = focused_session()
     sid = sess["id"] if sess else None
     if sess:
-        sess["claude_msgs"] = []
+        from helm.ai_switch import forget
+        forget(sess)
     await push_message("system", "Claude history cleared (via Telegram).",
                        source="telegram", session_id=sid)
     await update.message.reply_text("Conversation history cleared.")

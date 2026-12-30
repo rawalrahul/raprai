@@ -297,6 +297,8 @@ async def change_cwd(new_path: str, source: str = "web",
 
     if sess:
         sess["cwd"] = new_cwd
+        if not sess.get("ai") and sess["terminal"].is_alive():
+            await asyncio.to_thread(sess["terminal"].change_dir, new_cwd)
     save_cwd_to_log(new_cwd, session_id=sid)
     save_last_state()
     logger.info("Working directory changed to: %s", new_cwd)

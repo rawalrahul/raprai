@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="/css/needs.css?v=1">
 <link rel="stylesheet" href="/css/composer.css?v=5">
 <link rel="stylesheet" href="/css/picker.css?v=1">
+<link rel="stylesheet" href="/css/turns.css?v=2">
 <!-- Applies saved theme, accent, size and layout before first paint -->
 <script src="/js/customize.js?v=2"></script>
 </head>
@@ -1206,7 +1207,7 @@ Example:
         </div>
         <div class="settings-row">
           <label>Auto-Switch AI
-            <small>Automatically switch to another available AI when the chosen one fails</small>
+            <small>Automatically switch to another available AI when the chosen one fails or reaches its usage limit. Off: your message waits for the limit to reset</small>
           </label>
           <select class="settings-input" id="st-AI_AUTO_SWITCH" style="width:auto">
             <option value="1">On</option>
@@ -1517,6 +1518,8 @@ Example:
   <span id="cwd-display" title="The project folder your AI works in. Click to type a different path." onclick="startCwdEdit()">—</span>
   <input id="cwd-input" placeholder="Type or paste your project folder, then press Enter..."
          onkeydown="cwdKey(event)" onblur="cancelCwdEdit()" aria-label="Project folder">
+  <span id="copy-tag" class="turn-tag" title="This chat works in a separate copy of your project" hidden>Separate copy</span>
+  <button id="git-btn" class="dir-browse-btn" onclick="openGit()" title="Commit, push or open a pull request" hidden>Commit</button>
   <button class="dir-browse-btn" onclick="openBrowse()" title="Choose the project folder your AI works in" aria-label="Choose project">
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
@@ -1564,6 +1567,7 @@ Example:
      the AI works, hands-free voice when the box is empty (chat.js _updateComposer). -->
 <div class="input-bar" role="form" aria-label="Chat input">
   <div id="usage-ribbon" class="usage-ribbon" aria-live="polite" hidden></div>
+  <div id="queue-list" class="queue-list" role="region" aria-label="Messages waiting" hidden></div>
   <div class="composer-box">
     <textarea id="inp" placeholder="Message your AI…" rows="1" aria-label="Message prompt"></textarea>
     <div class="composer-tools">
@@ -1582,6 +1586,8 @@ Example:
            Switching between running sessions lives in the sessions panel on the right. -->
       <div class="ai-menu" id="ai-menu" role="menu" aria-label="Choose an AI">
         <div class="ai-menu-section" role="presentation">Start a new chat with</div>
+        <label class="copy-choice" id="copy-choice" title="The AI works on a branch in its own folder, so it doesn't collide with other chats in this project">
+          <input type="checkbox" id="new-in-copy"> In a separate copy of the project</label>
         <button id="claude-menu-btn" class="ai-menu-item" onclick="cmd('new_session:claude');closeAiMenu()" role="menuitem">
           <span class="menu-dot claude" aria-hidden="true"></span>Claude Code</button>
         <button class="ai-menu-item" id="auto-menu-btn" onclick="autoNewSession();closeAiMenu()" role="menuitem" title="RAPR picks the cheapest AI that can do the task">
@@ -1594,6 +1600,10 @@ Example:
         <button class="ai-menu-item" onclick="openRecap();closeAiMenu()" role="menuitem" title="Your month with RAPR, as a card you can share"><span class="menu-dot" aria-hidden="true">🐧</span>Your month (recap)</button>
         <div class="ai-menu-divider" role="presentation"></div>
         <div class="ai-menu-section" role="presentation">This chat</div>
+        <details id="switch-ai">
+          <summary class="ai-menu-item" title="Another AI goes on with this conversation">⇄ Switch this chat to…</summary>
+          <div id="switch-ai-list"></div>
+        </details>
         <button class="ai-menu-item" onclick="cmd('clear');closeAiMenu()" role="menuitem">↺ Clear chat</button>
         <button class="ai-menu-item" onclick="if(confirm('Delete this session?'))cmd('delete_session');closeAiMenu()" role="menuitem">🗑️ Delete session</button>
       </div>
@@ -1988,13 +1998,15 @@ Example:
 
 <script src="/js/kelvin.js?v=9"></script>
 <script src="/js/kelvin_ui.js?v=1"></script>
-<script src="/js/core.js?v=2"></script>
+<script src="/js/core.js?v=4"></script>
 <script src="/js/folder_picker.js?v=1"></script>
-<script src="/js/chat.js?v=1"></script>
+<script src="/js/chat.js?v=3"></script>
 <script src="/js/schedules_history.js?v=1"></script>
 <script src="/js/sidebar_panels.js?v=1"></script>
 <script src="/js/settings.js?v=3"></script>
 <script src="/js/pipelines.js?v=1"></script>
+<script src="/js/turns.js?v=2"></script>
+<script src="/js/project.js?v=1"></script>
 <script src="/js/layout.js?v=1"></script>
 <script src="/js/ai_list.js?v=2"></script>
 <script src="/js/packages.js?v=7"></script>
@@ -2015,7 +2027,7 @@ Example:
 <script src="/js/whatsapp.js?v=2"></script>
 <script src="/js/telegram.js?v=1"></script>
 <script src="/js/voices.js?v=2"></script>
-<script src="/js/finish.js?v=6"></script>
+<script src="/js/finish.js?v=7"></script>
 <script src="/js/talk.js?v=1"></script>
 <script src="/js/share.js?v=1"></script>
 <script src="/js/cloud.js?v=2"></script>

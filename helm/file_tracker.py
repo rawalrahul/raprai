@@ -412,7 +412,8 @@ async def handle_diff(before: dict, after: dict, source: str, cwd: str,
                 lines.append(f"  ... and {len(diff['modified']) - 12} more")
             summary = "\n".join(lines)
 
-        await push_message("system", summary, source=source, session_id=session_id)
+        if not (sess or {}).get("_turn"):   # else turn_changes.finish shows exactly what changed
+            await push_message("system", summary, source=source, session_id=session_id)
 
         if _st.telegram_app and _st.telegram_chat_id and not agent_internal:
             tg_text = git_stat or "\n".join(

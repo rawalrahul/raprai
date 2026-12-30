@@ -111,6 +111,7 @@ def parse_claude_json_output(raw: str) -> dict:
 
     return {
         "session_id": data.get("session_id") or None,
+        "is_error": bool(data.get("is_error")),
         "text": result_text or "(no output)",
         "input_tokens": int(input_tokens) if input_tokens is not None else None,
         "output_tokens": int(output_tokens) if output_tokens is not None else None,
@@ -202,6 +203,8 @@ async def run_claude(sess: dict, text: str, safe_text: str, cwd: str,
     resume_id = _saved.get("id") if has_history and _saved.get("cwd") == cwd else None
 
     def _remember(parsed: dict) -> None:
+        if parsed.get("is_error"):
+            sess["_run_failed"] = True
         if parsed.get("session_id") and not sess.get("read_only"):
             sess["claude_session"] = {"id": parsed["session_id"], "cwd": cwd}
             save_claude_session(cwd, parsed["session_id"])

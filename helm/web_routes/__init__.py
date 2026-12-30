@@ -49,6 +49,8 @@ from .learning_routes import router as learning_router
 from .demo_routes import router as demo_router
 from .brief_routes import router as brief_router
 from .agent_hook_routes import router as agent_hook_router
+from .turn_routes import router as turn_router
+from .git_routes import router as git_router
 
 # Include all routers in the app
 app.include_router(auth_router)
@@ -85,6 +87,8 @@ app.include_router(learning_router)
 app.include_router(demo_router)
 app.include_router(brief_router)
 app.include_router(agent_hook_router)
+app.include_router(turn_router)
+app.include_router(git_router)
 
 # Re-export model fetchers so they can be imported as: from helm.web_routes import _fetch_claude_models
 from .helpers import (

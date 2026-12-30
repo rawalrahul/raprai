@@ -413,6 +413,7 @@ def run_codex_stream(cmd, cwd, sess, emit, stdin_text=None, extra_env=None, time
     scmd = _codex_stream_cmd(cmd)
     texts = []
     step = [0]
+    error = [""]
 
     def _step(label):
         step[0] += 1
@@ -420,6 +421,10 @@ def run_codex_stream(cmd, cwd, sess, emit, stdin_text=None, extra_env=None, time
 
     def on_event(ev):
         t = ev.get("type")
+        if t in ("error", "turn.failed"):
+            detail = ev.get("error")
+            error[0] = str((detail.get("message") if isinstance(detail, dict) else detail)
+                           or ev.get("message") or "")
         # ── Newer schema: {"type":"item.started"/"item.completed","item":{...}} ──
         if t in ("item.started", "item.completed"):
             item = ev.get("item") or {}
@@ -456,6 +461,11 @@ def run_codex_stream(cmd, cwd, sess, emit, stdin_text=None, extra_env=None, time
 
     _stream_cli(scmd, cwd, sess, stdin_text, extra_env, timeout, on_event, tag="codex")
     _note_usage({}, "codex")    # newer Codex keeps its plan usage in its session file only
+    from helm.usage_limit import limit_text
+    if limit_text(error[0], failed=True):   # out of usage: running it again won't help
+        sess["_run_failed"] = True
+        _safe(emit, {"phase": "done"})
+        return error[0]
     final = texts[-1].strip() if texts else ""
     if not final:
         raise StreamUnavailable("no agent_message in codex stream")

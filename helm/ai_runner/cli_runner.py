@@ -13,13 +13,14 @@ from helm.mcp.inject import inject_mcp_context
 from helm.skill_creation import auto_create_skill_template
 from helm.skills import detect_skill
 
+from helm.usage_limit import limit_text
 from .helpers import _clean_output
 from .prompt import enrich_prompt
 from .streaming import activity_emitter
 
 # These AIs answer one message at a time and remember nothing, so RAPR puts the recent
 # conversation in front of each message, as much as fits history_budget. Kept: the last
-# HISTORY_KEEP exchanges (helm/memory.py reads them too).
+# HISTORY_KEEP exchanges, with any AI (helm/ai_switch.py; helm/memory.py reads them too).
 HISTORY_KEEP = 10
 HISTORY_Q_CHARS, HISTORY_A_CHARS = 4000, 6000        # stored per exchange
 NEWEST_Q, NEWEST_A = 1500, 2500                      # shown for the latest exchange
@@ -221,22 +222,14 @@ async def run_cli_ai(ai: str, sess: dict, text: str, safe_text: str, cwd: str,
     if not _is_failure(output):
         await push_message("assistant", output, ai=ai, source=source, session_id=sid)
         await handle_diff(before, after, source, cwd, session_id=sid)
-        # Store exchange in pseudo-history for single-turn AIs
-        if "_integration_history" not in sess:
-            sess["_integration_history"] = []
-        sess["_integration_history"].append({
-            "q": text[:HISTORY_Q_CHARS],
-            "a": output[:HISTORY_A_CHARS],
-        })
-        if len(sess["_integration_history"]) > HISTORY_KEEP:
-            sess["_integration_history"] = sess["_integration_history"][-HISTORY_KEEP:]
         if not skill_matched and _is_coherent_task(text) and not sess.get("read_only"):
             asyncio.create_task(
                 asyncio.to_thread(auto_create_skill_template, text, ai, output)
             )
     else:
         # Self-healing: AI failed and no skill existed → ask Claude to create one
-        if not skill_matched:
+        # (not when it's only out of usage: no skill helps with that).
+        if not skill_matched and not limit_text(output, bool(sess.get("_run_failed"))):
             # Enrich error context with model info for better skill generation
             model = sess.get("model", "default")
             enriched_error = f"[AI: {ai}, Model: {model}]\n{output}"

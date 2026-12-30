@@ -160,6 +160,55 @@ Click the chip (shows the focused session's emoji and name) to open the sessions
 - **New Session** — create a new session with Claude Code, any loaded integration, or a raw shell.
 - **Focused Session controls** — interrupt, stop, or clear history for the current session.
 
+### Switching a chat to another AI
+
+Open the AI menu next to the message box and choose **Switch this chat to…**. The chat, its folder and its waiting messages stay. The new AI gets the recent conversation (up to 10 exchanges, long ones shortened) with your next message, and an AI you come back to gets what it missed. Each AI uses the model you last chose for it. **Clear chat** makes every AI forget the conversation.
+
+### Sending more while the AI works
+
+A message you send while the session is busy waits its turn, up to 20 per session (from Telegram and the other chat apps too). In the app they are listed above the message box:
+
+- **Stop & send** stops the current task and sends that message now.
+- **Edit** takes it back into the message box; **✕** removes it.
+- If you press Stop, a run fails or a budget runs out, the rest go **on hold** until you click **Resume** or send something new.
+
+Waiting messages aren't kept when RAPR restarts. Press **↑** in an empty message box to bring back what you sent before, **↓** to go forward again.
+
+### When an AI reaches its usage limit
+
+Another AI you've set up takes over, as when an AI can't be reached. If you have no other AI, the others are out of usage too, or you turned switching off (**Settings → Auto-Switch AI**), your message waits: it goes back to the front of the queue and runs again by itself about a minute after the reset. RAPR tells you the time, in the chat and on Telegram or WhatsApp if you wrote from there. The AI is told that part of the work may already be done.
+
+- **Try now** doesn't wait. Switching the chat to another AI also goes on at once.
+- RAPR has to be running then: waiting messages aren't kept when it restarts. If the computer is asleep, the message runs after it wakes up.
+- RAPR waits up to 6 hours, which covers the 5-hour limits. For longer waits, or when the AI doesn't say when it resets, you get the error instead. Change it with `LIMIT_WAIT_HOURS` in `.env`; `0` turns it off.
+- After three tries that hit the limit, the message goes on hold. Agents, pipelines and schedules don't wait.
+
+### Review and undo what a message changed
+
+When a message changes files in a project that uses git, a card in the chat shows how many. **Review** shows every changed line; **Undo** puts the files back the way they were before that message, and **Redo** brings the changes back.
+
+- Your commits, branches and staged files are never touched. Undo only changes files, so commits the AI made stay.
+- RAPR won't undo while an AI is working in the project, or when one of the files was edited since, so newer work isn't lost.
+- If another session was working in the same project at the same time, the review says so: some of the changes may be from there.
+- Files git ignores aren't included. The last 30 messages of each open session can be undone, until RAPR restarts.
+- To turn it off, set `TURN_REVIEW=0` in `.env`.
+
+### Commit, push and open a pull request
+
+In a project that uses git, **Commit** next to the project folder shows the changed files. Tick the ones you want, check the message and, if you like, name a new branch. Then commit, commit and push, or also open a pull request.
+
+- Nothing is committed or pushed until you press a button, and RAPR never force-pushes. Files you staged yourself but didn't tick stay out of the commit.
+- RAPR uses your own git sign-in. Pull requests work for projects on github.com and need a branch other than the default one. With the [GitHub CLI](https://cli.github.com) signed in, RAPR opens the pull request; without it, you get GitHub's page, filled in, to finish there. With a remote called `upstream`, pull requests go to that project.
+- RAPR won't commit while an AI is working in the project.
+
+### A separate copy of the project for a chat
+
+Tick **In a separate copy of the project** in the AI menu before you start a chat. The AI then works in its own folder in `~/.rapr-copies`, on its own branch (`rapr/…`), so chats running at the same time don't change each other's files.
+
+- The copy starts from your last commit. Uncommitted changes and files git ignores (`.env`, `node_modules`) aren't in it, so you may have to install packages there again.
+- **Commit → Add to project** puts what the copy changed into your project folder, not committed. If your project changed in the same places, nothing is added and RAPR says which files clash.
+- Deleting the chat deletes the copy only if everything in it is in your project or pushed. Otherwise it stays, and RAPR tells you where. To delete one yourself, run `git worktree remove --force <folder>` in your project.
+
 ### Changing the working directory
 
 Click the path in the directory bar, type a new path, and press **Enter**. This changes the CWD for the focused session only. Other sessions keep their own directories.
@@ -182,7 +231,7 @@ Tap **➕ New Session** → pick an AI.
 |--------|-------------|
 | **📋 All Sessions** | Lists all sessions; tap one to focus it |
 | **📁 Change Dir** | Opens the folder browser for the focused session |
-| **🔀 Switch AI** | Changes the AI of the focused session (restarts terminal) |
+| **🔀 Switch AI** | Changes the AI of the focused session and keeps the conversation |
 | **⏸ Interrupt** | Sends Ctrl+C to the focused session |
 | **⏹ Stop Session** | Stops the focused session (keeps history) |
 | **🗑 End & Delete** | Stops and permanently removes the focused session |
@@ -207,7 +256,7 @@ Tap **➕ New Session** → pick an AI.
 | `/stop` | Stops the focused session |
 | `/interrupt` | Sends Ctrl+C to the focused session |
 | `/stop_ai` | Removes the AI from the focused session (keeps terminal running as shell) |
-| `/clear` | Clears the Claude conversation history for the focused session |
+| `/clear` | Clears the conversation of the focused session, for every AI |
 
 **Group chats**
 
@@ -750,8 +799,8 @@ RAPR-AI/
 - Use full absolute paths (e.g. `C:\Users\me\projects`) not relative ones
 - Each session has its own CWD — changing it in one session doesn't affect others
 
-**Switching AI on a session clears the conversation history**
-- This is intentional. A new AI needs a clean slate; the old history is still in the daily log file.
+**A new AI in the same chat doesn't know everything that was said**
+- It gets the last 10 exchanges, and long ones are shortened. For something older, paste it or ask it to read the file.
 
 ---
 

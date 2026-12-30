@@ -340,7 +340,7 @@ def test_whatsapp_commands(env, monkeypatch):
 
     calls = []
 
-    async def fake_process(text, source="web", session_id=None):
+    async def fake_process(text, source="web", session_id=None, queue=False):
         calls.append((text, source))
         return "done!"
     import helm.ai_runner as air

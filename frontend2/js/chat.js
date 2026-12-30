@@ -50,6 +50,9 @@ const _thinkingMessages = [
   "💡 Tip: Check Agent run statistics from the Agents panel",
   "💡 New: Group Chats 👥 — put several AIs in one chat and @mention who should answer",
   "💡 Tip: Open AI Council ⚖️ — multiple AIs debate your question and agree on an answer",
+  "💡 New: Keep typing while the AI works — your messages wait their turn",
+  "💡 New: Review or undo what a message changed, right in the chat",
+  "💡 Tip: Press ↑ in an empty box to bring back what you sent before",
   "💡 Tip: Click the mic 🎤 to send a voice message instead of typing",
   "💡 Tip: Upload a video demo — AI analyzes it and replicates the workflow",
   "💡 Tip: Risky commands pause for your approval — watch for the approval banner",
@@ -216,7 +219,8 @@ function renderMsg(m){
   const bub = document.createElement('div');
   bub.className = 'bubble';
   bub.textContent = m.role === 'assistant' ? stripCodeBlocks(m.content) : m.content;
-  grp.appendChild(bub);
+  // What this message changed in the project: a card with Review and Undo (turns.js)
+  grp.appendChild(m.changes ? changesCard(m) : bub);
 
   // Voice out: speaker button on assistant replies (+ optional auto-speak).
   if(m.role === 'assistant'){
@@ -445,6 +449,7 @@ async function _startSessionThenSend(content){
 // browser has no microphone access, a disabled Send).
 const _COMPOSER_MODES = {
   send:  {title: 'Send (Enter)', label: 'Send message'},
+  queue: {title: 'Send next, when the AI finishes (Enter)', label: 'Send when the AI finishes'},
   stop:  {title: 'Stop the AI', label: 'Stop the running task'},
   voice: {title: 'Talk hands-free: speak, and RAPR replies out loud', label: 'Start hands-free voice'},
   'voice-on': {title: 'Hands-free is on (click to stop)', label: 'Stop hands-free voice'},
@@ -463,8 +468,10 @@ function _updateComposer(){
   const mode = _composerMode();
   const el = document.getElementById('inp');
   btn.dataset.mode = mode;
-  btn.title = _COMPOSER_MODES[mode].title;
-  btn.setAttribute('aria-label', _COMPOSER_MODES[mode].label);
+  const working = _thinkingState[_focusedId] && _thinkingState[_focusedId].active;
+  const says = _COMPOSER_MODES[mode === 'send' && working ? 'queue' : mode];
+  btn.title = says.title;
+  btn.setAttribute('aria-label', says.label);
   btn.disabled = mode === 'send' && !(el && el.value.trim());
 }
 function composerPrimary(){
@@ -649,7 +656,7 @@ function cmd(c){
     return;
   }
   // If creating a new session, inject CWD into the 2nd segment if it is empty.
-  // Format: new_session:ai[|cwd[|model]]
+  // Format: new_session:ai[|cwd[|model[|copy]]]
   // When called from model picker: new_session:ollama||mymodel — CWD slot is empty.
   if(c.startsWith('new_session:')){
     const payload = c.slice('new_session:'.length);
@@ -657,8 +664,9 @@ function cmd(c){
     if(!segs[1] || !segs[1].trim()){
       const cwd = document.getElementById('cwd-display').textContent;
       if(cwd && cwd !== '—') segs[1] = cwd;
-      c = 'new_session:' + segs.join('|');
     }
+    if(takeCopyChoice()){ while(segs.length < 3) segs.push(''); segs[3] = 'copy'; }
+    c = 'new_session:' + segs.map(s => s || '').join('|');
     if(_viewingHistory) returnToLive();
   }
   ws.send(JSON.stringify({type:'command', command:c}));
