@@ -236,7 +236,7 @@ async def call_kelvin_crew(sess: dict) -> bool:
 async def handle_web_command(command: str, ws: WebSocket):
     """Handle control commands sent from the web UI (multi-session aware)."""
 
-    # --- new_session:{ai}[|cwd[|model]] ---
+    # --- new_session:{ai}[|cwd[|model[|copy]]] --- (copy: in a separate copy of the project)
     if command.startswith("new_session:"):
         payload = command.split(":", 1)[1].strip()
         ai_key = None
@@ -250,6 +250,16 @@ async def handle_web_command(command: str, ws: WebSocket):
 
         if ai_key == "shell":
             ai_key = None
+
+        copy = None
+        if len(parts) > 3 and parts[3].strip() == "copy":
+            from helm import project_git
+            try:
+                copy = await asyncio.to_thread(project_git.make_copy, target_cwd)
+            except project_git.GitError as exc:
+                await push_message("system", f"❌ Couldn't make a separate copy: {exc}", source="web")
+                return
+            target_cwd = copy["cwd"]
 
         sess = make_session(ai_key, cwd=target_cwd, model=chosen_model)
         _st.focused_id = sess["id"]
@@ -265,6 +275,13 @@ async def handle_web_command(command: str, ws: WebSocket):
             model_note = ""
         await push_message("system", f"Session created: {label}{model_note}", source="web",
                            session_id=sess["id"])
+        if copy:
+            note = (f"📁 This chat works in a separate copy of your project, on branch {copy['branch']}, "
+                    "starting from your last commit.")
+            if copy["left_out"]:
+                n = copy["left_out"]
+                note += f" Your {n} uncommitted change{'s aren' if n != 1 else ' isn'}'t in it."
+            await push_message("system", note, source="web", session_id=sess["id"])
         await tg_update_focus()
         return
 
@@ -343,24 +360,8 @@ async def handle_web_command(command: str, ws: WebSocket):
     if command.startswith("switch_ai:"):
         sess = focused_session()
         if sess:
-            ai_key = command.split(":", 1)[1].strip()
-            if ai_key == "shell":
-                ai_key = None
-                if not sess["terminal"].is_alive():
-                    await asyncio.to_thread(sess["terminal"].launch)
-            sess["ai"] = ai_key
-            sess["claude_msgs"] = []
-            if ai_key == "claude":
-                sess["emoji"] = "🤖"; sess["color"] = "#f59e0b"
-            elif ai_key and ai_key in _st.integrations:
-                info = _st.integrations[ai_key]
-                sess["emoji"] = info["emoji"]; sess["color"] = info["color"]
-            else:
-                sess["emoji"] = "🐚"; sess["color"] = "#6b7280"
-            await push_state()
-            await push_message("system",
-                f"Switched to {sess['emoji']} {ai_key or 'Shell'}", source="web",
-                session_id=sess["id"])
+            from helm.ai_switch import switch
+            await switch(sess, command.split(":", 1)[1].strip(), source="web")
         return
 
     # --- interrupt[:{session_id}] (no id: the focused session) ---
@@ -395,8 +396,9 @@ async def handle_web_command(command: str, ws: WebSocket):
     if command == "clear":
         sess = focused_session()
         if sess:
-            sess["claude_msgs"] = []
-            await push_message("system", "Claude conversation history cleared.", source="web",
+            from helm.ai_switch import forget
+            forget(sess)
+            await push_message("system", "Conversation cleared: the AI starts fresh.", source="web",
                                session_id=sess["id"])
         return
 

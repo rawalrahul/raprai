@@ -95,7 +95,7 @@ def snapshot(top: str) -> str:
         index = os.path.join(tmp, "index")
         real = Path(top, _path(_git(top, "rev-parse", "--git-path", "index")).rstrip("\r\n"))
         if real.is_file():
-            shutil.copyfile(real, index)     # so git only reads the files that changed
+            shutil.copy2(real, index)        # so git only reads the files that changed; its date matters to git
         _git(top, "add", "-A", index=index)
         return _git(top, "write-tree", index=index).decode().strip()
 

@@ -444,6 +444,7 @@ function applyState(s){
     // reflects the currently focused session (not whatever was thinking before).
     _refreshThinkingUI();
     renderQueue(focusedSess);
+    renderProject(focusedSess);
     // Update right sidebar session dashboard
     updateRightSidebar(_sessions, _focusedId);
     // Update context window bar
@@ -492,6 +493,8 @@ function toggleAiMenu(e){
   const isOpen = menu.classList.contains('open');
   if(isOpen){ closeAiMenu(); } else {
     menu.classList.add('open');
+    document.getElementById('switch-ai').open = false;
+    document.getElementById('switch-ai').hidden = !_focusedId;
     picker.classList.add('menu-open');
     picker.setAttribute('aria-expanded', 'true');
   }

@@ -59,3 +59,34 @@
   .queue-row { flex-wrap: wrap; }
   .queue-text { flex-basis: 100%; }
 }
+
+/* Commit, push and pull request; separate copies; switching AI (js/project.js) */
+#git-btn[hidden], #copy-tag[hidden], .ai-menu label[hidden], .ai-menu details[hidden] { display: none !important; }
+#copy-tag { flex-shrink: 0; }
+#git-modal { z-index: 1300; }
+#git-modal .turn-modal { width: min(680px, 94vw); max-height: 86vh; }
+#git-modal .modal-header h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+#git-modal .turn-foot { flex-wrap: wrap; gap: 8px; }
+.git-files { max-height: 34vh; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 10px; padding: 4px 0; }
+.git-file { display: flex; align-items: center; gap: 10px; padding: 6px 12px; font-size: 13px; color: var(--text-main); cursor: pointer; }
+.git-files .git-file:hover { background: var(--bg-hover); }
+.git-file input { width: 15px; height: 15px; margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+.git-all { padding-bottom: 0; color: var(--text-muted); }
+.git-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.git-field input, .git-field textarea {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; resize: vertical;
+  font: 13px/1.45 inherit; font-family: inherit; color: var(--text-main);
+  background: var(--bg-base, transparent); border: 1px solid var(--border-subtle); border-radius: 8px;
+}
+.git-field input:focus-visible, .git-field textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.git-said { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-main); }
+.git-said[hidden] { display: none; }
+.git-link { color: var(--accent); }
+.ai-menu .copy-choice { display: flex; align-items: center; gap: 9px; padding: 4px 10px 8px; font-size: 12px; color: var(--text-muted); cursor: pointer; }
+.ai-menu .copy-choice input { margin: 0; accent-color: var(--accent); }
+.ai-menu details > summary { list-style: none; cursor: pointer; }
+.ai-menu details > summary::-webkit-details-marker { display: none; }
+#switch-ai-list { padding-left: 18px; }
+@media (max-width: 640px) {
+  .dir-bar:has(#git-btn:not([hidden])) :is(.dir-label, .session-badge) { display: none; }
+}

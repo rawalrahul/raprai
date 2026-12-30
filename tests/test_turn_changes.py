@@ -212,3 +212,14 @@ def test_a_message_through_rapr_shows_a_card_and_the_routes_work(rapr):
     r = client.post(base + "/undo")
     assert r.status_code == 409 and "a.txt" in r.json()["error"]
     assert client.get(f"/sessions/{sess['id']}/changes/nope").status_code == 404
+
+
+def test_an_edit_right_after_a_checkout_is_seen(repo):
+    """Same second, same size: git tells these apart by the date of its index file."""
+    import time
+    time.sleep(1.05 - time.time() % 1)                    # start of a second
+    (repo / "a.txt").write_text("ONE\nTWO\n")
+    git(repo, "add", "a.txt")
+    (repo / "a.txt").write_text("one\ntwo\n")
+    time.sleep(1.05)
+    assert tc.changed_files(str(repo), git(repo, "write-tree").strip(), tc.snapshot(str(repo)))

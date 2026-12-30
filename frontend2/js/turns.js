@@ -45,7 +45,10 @@ function renderQueue(sess) {
   if (box.hidden) return;
   const sid = sess.id;
   const head = _node('div', 'queue-head');
-  head.appendChild(_node('span', null, q.paused ? 'On hold' : `Up next for ${sess.name}`));
+  const at = q.until && new Date(q.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  head.appendChild(_node('span', null, at ? `${sess.name} reached its usage limit. Continues at ${at}`
+    : q.paused ? 'On hold' : `Up next for ${sess.name}`));
+  if (at) head.appendChild(_turnBtn('Try now', "Don't wait for the limit to reset", () => _sessApi(sid, 'queue/resume', 'POST')));
   if (q.paused) head.appendChild(_turnBtn('Resume', 'Send these now, in order', () => _sessApi(sid, 'queue/resume', 'POST')));
   box.appendChild(head);
   q.items.forEach(item => {

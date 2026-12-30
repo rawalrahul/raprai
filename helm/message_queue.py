@@ -9,17 +9,22 @@ The queue goes on hold when you stop the AI or its run fails, so the next
 message isn't sent into a task you just called off. Sending a new message (or
 Resume) carries on. It lives with the session, in memory only.
 
+A message that ran into the AI's usage limit goes back to the front, and the queue
+waits until the limit resets (helm/usage_limit.py).
+
 process_message(..., queue=True) opts in; callers that need an answer now
 (pipelines, agents, schedules) keep the old "already processing" reply.
 """
 
 import asyncio
+import time
 import uuid
 
 import helm.state as _st
 from helm.config import logger
 
 MAX_QUEUED = 20
+MAX_LIMIT_TRIES = 3        # the same message, sent again after a reset
 REMOVED = "🗑️ Removed from the queue."
 
 
@@ -30,6 +35,7 @@ def _items(sess: dict) -> list:
 def payload(sess: dict) -> dict:
     """What the web UI shows above the message box."""
     return {"paused": bool(sess.get("_queue_paused")),
+            "until": sess.get("_queue_until"),         # unix time: waiting for a usage limit to reset
             "items": [{"id": i["id"], "text": i["text"], "source": i["source"]}
                       for i in sess.get("_queue") or []]}
 
@@ -39,7 +45,7 @@ def should_wait(sess: dict) -> bool:
     lock = sess.get("_lock")
     if lock is not None and lock.locked():
         return True
-    return bool(sess.get("_queue_draining")
+    return bool(sess.get("_queue_draining") or sess.get("_queue_until")
                 or (sess.get("_queue") and not sess.get("_queue_paused")))
 
 
@@ -52,15 +58,71 @@ async def wait_turn(sess: dict, text: str, source: str) -> str:
                f"This one wasn't queued:\n\n{text}")
         await push_message("system", msg, source=source, session_id=sess["id"])
         return msg
-    reply = asyncio.get_running_loop().create_future()
-    items.append({"id": uuid.uuid4().hex[:8], "text": text, "source": source, "reply": reply})
+    item = _new_item(text, source)
+    items.append(item)
     place = len(items)
     drain_soon(sess)          # nothing to do while a task runs: its end calls this again
     await push_state()
     if source != "web":       # the web UI shows the queue itself
         ahead = f"after {place - 1} other{'s' if place > 2 else ''}" if place > 1 else "next"
-        await _tell(source, f"⏳ {sess['name']} is still working. Your message is queued and runs {ahead}.")
-    return await reply
+        until = sess.get("_queue_until")
+        why = f"is waiting for its usage limit ({_clock(until)})" if until else "is still working"
+        await _tell(source, f"⏳ {sess['name']} {why}. Your message is queued and runs {ahead}.")
+    return await item["reply"]
+
+
+def _new_item(text: str, source: str) -> dict:
+    return {"id": uuid.uuid4().hex[:8], "text": text, "source": source,
+            "reply": asyncio.get_running_loop().create_future()}
+
+
+def _clock(at: float) -> str:
+    from helm.usage_limit import clock
+    return clock(at)
+
+
+async def hold_for_limit(sess: dict, text: str, source: str) -> str:
+    """A message hit the AI's usage limit: run it again after the reset. Returns that run's reply."""
+    item = _new_item(text, source)
+    await _hold(sess, item)
+    return await item["reply"]
+
+
+async def _hold(sess: dict, item: dict) -> None:
+    """Put a message back at the front, until sess["_queue_until"] (set by process_message)."""
+    from helm.broadcast import push_message, push_state
+    item["tries"] = item.get("tries", 0) + 1
+    item["again"] = True
+    _items(sess).insert(0, item)
+    until = sess.get("_queue_until")
+    if item["tries"] >= MAX_LIMIT_TRIES or not until:
+        sess["_queue_until"] = None
+        pause(sess)
+        note = (f"⏳ **{sess['name']}** is still over its usage limit, so your message is on hold. "
+                "Press Resume to send it again, or switch to another AI.")
+    else:
+        _start_timer(sess)
+        note = (f"⏳ **{sess['name']}** reached its usage limit. Your message runs again by itself at "
+                f"{_clock(until)}, when the limit has reset (RAPR has to be running). "
+                "To go on now, switch this chat to another AI.")
+    await push_message("system", note, source=item["source"], session_id=sess["id"])
+    await push_state()
+    if item["source"] != "web":
+        await _tell(item["source"], note.replace("**", ""))
+
+
+def _start_timer(sess: dict) -> None:
+    async def wait(until: float) -> None:
+        # Short sleeps against the clock: a long one stands still while the computer sleeps.
+        while (left := until - time.time()) > 0:
+            await asyncio.sleep(min(30.0, left))
+            if sess.get("_queue_until") != until:
+                return
+        from helm.broadcast import push_state
+        sess["_queue_until"] = None
+        drain_soon(sess)
+        await push_state()
+    sess["_queue_timer"] = asyncio.create_task(wait(sess["_queue_until"]))
 
 
 async def _tell(source: str, text: str) -> None:
@@ -97,6 +159,7 @@ def clear(sess: dict, reason: str = "The session was closed before this message 
         _finish(item, reason)
     sess["_queue"] = []
     sess["_queue_paused"] = False
+    sess["_queue_until"] = None
 
 
 def take(sess: dict, item_id: str) -> dict | None:
@@ -106,6 +169,7 @@ def take(sess: dict, item_id: str) -> dict | None:
             del sess["_queue"][i]
             if not sess["_queue"]:
                 sess["_queue_paused"] = False
+                sess["_queue_until"] = None
             _finish(item, REMOVED)
             return item
     return None
@@ -113,6 +177,7 @@ def take(sess: dict, item_id: str) -> dict | None:
 
 def resume(sess: dict) -> None:
     sess["_queue_paused"] = False
+    sess["_queue_until"] = None
     drain_soon(sess)
 
 
@@ -146,7 +211,7 @@ def task_ended(sess: dict, failed: bool) -> None:
 
 def _can_run(sess: dict) -> bool:
     lock = sess.get("_lock")
-    return bool(sess.get("_queue") and not sess.get("_queue_paused")
+    return bool(sess.get("_queue") and not sess.get("_queue_paused") and not sess.get("_queue_until")
                 and _st.sessions.get(sess["id"]) is sess and sess["status"] != "stopped"
                 and not (lock is not None and lock.locked()))
 
@@ -173,11 +238,15 @@ async def _drain(sess: dict) -> None:
             item = sess["_queue"].pop(0)
             try:
                 reply = await process_message(item["text"], source=item["source"],
-                                              session_id=sess["id"], from_queue=True)
+                                              session_id=sess["id"], from_queue=True,
+                                              again=bool(item.get("again")))
             except Exception as exc:
                 logger.warning("Queued message failed: %s", exc, exc_info=True)
                 pause(sess)
                 reply = f"⚠️ Error: {exc}"
+            if sess.pop("_limit_hit", None):
+                await _hold(sess, item)
+                continue
             _finish(item, reply)
     finally:
         sess["_queue_draining"] = False

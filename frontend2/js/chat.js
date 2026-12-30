@@ -656,7 +656,7 @@ function cmd(c){
     return;
   }
   // If creating a new session, inject CWD into the 2nd segment if it is empty.
-  // Format: new_session:ai[|cwd[|model]]
+  // Format: new_session:ai[|cwd[|model[|copy]]]
   // When called from model picker: new_session:ollama||mymodel — CWD slot is empty.
   if(c.startsWith('new_session:')){
     const payload = c.slice('new_session:'.length);
@@ -664,8 +664,9 @@ function cmd(c){
     if(!segs[1] || !segs[1].trim()){
       const cwd = document.getElementById('cwd-display').textContent;
       if(cwd && cwd !== '—') segs[1] = cwd;
-      c = 'new_session:' + segs.join('|');
     }
+    if(takeCopyChoice()){ while(segs.length < 3) segs.push(''); segs[3] = 'copy'; }
+    c = 'new_session:' + segs.map(s => s || '').join('|');
     if(_viewingHistory) returnToLive();
   }
   ws.send(JSON.stringify({type:'command', command:c}));

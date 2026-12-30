@@ -7,6 +7,7 @@ Cross-platform: wraps cmd.exe on Windows and the user's login shell
 
 import os
 import queue
+import shlex
 import signal
 import subprocess
 import sys
@@ -100,7 +101,8 @@ class TerminalSession:
     # Public API
     # ------------------------------------------------------------------
 
-    def launch(self):
+    def launch(self, cwd: str | None = None):
+        """Start the shell, in `cwd` when that folder exists."""
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 raise RuntimeError("Session already running (PID %d)" % self._proc.pid)
@@ -114,6 +116,7 @@ class TerminalSession:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=0,
+                cwd=cwd if cwd and os.path.isdir(cwd) else None,
                 **_spawn_kwargs(),
             )
             self._reader_thread = threading.Thread(target=self._read_loop, daemon=True)
@@ -130,6 +133,14 @@ class TerminalSession:
             raise RuntimeError("No active session. Use /launch first.")
         self._proc.stdin.write(text + "\n")
         self._proc.stdin.flush()
+
+    def change_dir(self, cwd: str):
+        """cd the running shell to `cwd`, like typing it."""
+        if IS_WINDOWS:
+            self.write(f'cd /d "{cwd}"')
+        else:
+            self.write("cd " + shlex.quote(cwd))
+        self.drain(idle_timeout=0.3, max_wait=2, no_output_timeout=0.5)     # its echo isn't the next command's output
 
     def drain(
         self,

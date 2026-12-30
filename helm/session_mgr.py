@@ -23,6 +23,33 @@ from helm.terminal import TerminalSession
 # Session creation & lookup
 # ---------------------------------------------------------------------------
 
+def ai_look(ai: Optional[str]) -> tuple[Optional[str], str, str, str]:
+    """(ai, name, emoji, colour) for a session with this AI; an unknown one is a shell."""
+    if ai == "claude":
+        return ai, "Claude", "🤖", "#f59e0b"
+    if ai and ai.startswith("acp:"):
+        from helm import acp_agents
+        agent = acp_agents.get(ai[4:]) or {"name": ai[4:]}
+        return ai, agent["name"], agent.get("emoji", "🧩"), "#a855f7"
+    if ai and ai in _st.integrations:
+        info = _st.integrations[ai]
+        return ai, info["name"], info["emoji"], info["color"]
+    return None, "Shell", "🐚", "#6b7280"
+
+
+def default_model(ai: str) -> Optional[str]:
+    """The model you last chose for this AI, or its configured default."""
+    try:
+        from helm.model_prefs import get_model_pref
+        model = get_model_pref(ai) or _st.default_models.get(ai) or None
+    except Exception:
+        model = _st.default_models.get(ai) or None
+    if model and ai == "codex" and not codex_model_offered(model):
+        logger.info("codex: saved model %s isn't offered any more, using Codex's default", model)
+        model = None
+    return model
+
+
 def make_session(ai: Optional[str], cwd: Optional[str] = None,
                  model: Optional[str] = None, fresh: bool = False) -> dict:
     """Create, launch, and register a new session. Returns the session dict.
@@ -31,29 +58,12 @@ def make_session(ai: Optional[str], cwd: Optional[str] = None,
     """
     _st.session_counter += 1
     sid = f"s{_st.session_counter}"
-
-    if ai == "claude":
-        name = f"Claude #{_st.session_counter}"; emoji = "🤖"; color = "#f59e0b"
-    elif ai and ai.startswith("acp:"):
-        from helm import acp_agents
-        agent = acp_agents.get(ai[4:]) or {"name": ai[4:], "emoji": "🧩"}
-        name = f"{agent['name']} #{_st.session_counter}"; emoji = agent.get("emoji", "🧩"); color = "#a855f7"
-    elif ai and ai in _st.integrations:
-        info  = _st.integrations[ai]
-        name  = f"{info['name']} #{_st.session_counter}"; emoji = info["emoji"]; color = info["color"]
-    else:
-        name  = f"Shell #{_st.session_counter}"; emoji = "🐚"; color = "#6b7280"; ai = None
+    ai, label, emoji, color = ai_look(ai)
+    name = f"{label} #{_st.session_counter}"
 
     # Auto-apply model: explicit arg > persisted pref > configured default
     if not model and ai:
-        try:
-            from helm.model_prefs import get_model_pref
-            model = get_model_pref(ai) or _st.default_models.get(ai) or None
-        except Exception:
-            model = _st.default_models.get(ai) or None
-        if model and ai == "codex" and not codex_model_offered(model):
-            logger.info("codex: saved model %s isn't offered any more, using Codex's default", model)
-            model = None
+        model = default_model(ai)
 
     target_cwd = cwd or _st.last_cwd
     path_id    = path_to_id(target_cwd)
@@ -61,7 +71,7 @@ def make_session(ai: Optional[str], cwd: Optional[str] = None,
 
     t = TerminalSession()
     if ai is None:
-        t.launch()
+        t.launch(target_cwd)
 
     claude_msgs: list[str] = []
     claude_session = None
@@ -139,6 +149,8 @@ async def close_session(sess: dict, ended_as: str = "deleted", source: str = "we
     if _st.focused_id == sid or _st.focused_id not in _st.sessions:
         _st.focused_id = max(_st.sessions, key=lambda k: _st.sessions[k]["last_used"],
                              default=None) if _st.sessions else None
+    from helm import project_git
+    await project_git.session_closed(sess)
 
 
 def focused_session() -> Optional[dict]:
@@ -530,7 +542,7 @@ _usage_for_ai = usage_for_ai  # legacy alias
 
 def sessions_state_payload() -> list[dict]:
     """Serialisable list of all sessions (no terminal objects)."""
-    from helm import message_queue
+    from helm import message_queue, project_git
     from helm.context_manager import context_info_for_session
     return [
         {"id": s["id"], "name": s["name"], "ai": s["ai"], "cwd": s["cwd"],
@@ -540,6 +552,7 @@ def sessions_state_payload() -> list[dict]:
          "usage": usage_for_ai(s.get("ai")),
          "model": s.get("model"),
          "queue": message_queue.payload(s),
+         "git": project_git.in_git(s["cwd"]), "copy": bool(project_git.copy_of(s["cwd"])),
          "context": context_info_for_session(s)}
         for s in _st.sessions.values()
     ]
