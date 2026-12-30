@@ -47,6 +47,8 @@ def rapr_url(tmp_path_factory):
            "RAPR_HEADLESS": "1", "RAPR_DATA_DIR": str(data), "HOME": str(data),   # separate copies go there
            "PATH": f"{data / 'bin'}{os.pathsep}{os.environ['PATH']}",
            "SKILLS_DIR": str(data / "skills"),      # new skills don't land in the repo
+           "AI_AUTO_SWITCH": "0",                   # only the fake Codex answers
+           "RAPR_LIVE_PROGRESS": "0",               # it has no --json, so it would run twice
            "WEB_HOST": "127.0.0.1", "WEB_PORT": str(port),
            "OUTPUT_IDLE_TIMEOUT": "0.5",            # a shell reply is done after 0.5s of quiet
            "RAPR_RATE_LIMIT": "2000"}               # every test loads the page (~25 API calls)

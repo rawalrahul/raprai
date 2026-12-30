@@ -176,11 +176,11 @@ Waiting messages aren't kept when RAPR restarts. Press **↑** in an empty messa
 
 ### When an AI reaches its usage limit
 
-If the AI says it's out of usage and when that ends, your message goes back to the front of the queue and runs again by itself about a minute after the reset. RAPR tells you the time, in the chat and on Telegram or WhatsApp if you wrote from there. The AI is told that part of the work may already be done.
+Another AI you've set up takes over, as when an AI can't be reached. If you have no other AI, the others are out of usage too, or you turned switching off (**Settings → Auto-Switch AI**), your message waits: it goes back to the front of the queue and runs again by itself about a minute after the reset. RAPR tells you the time, in the chat and on Telegram or WhatsApp if you wrote from there. The AI is told that part of the work may already be done.
 
 - **Try now** doesn't wait. Switching the chat to another AI also goes on at once.
 - RAPR has to be running then: waiting messages aren't kept when it restarts. If the computer is asleep, the message runs after it wakes up.
-- RAPR waits up to 6 hours, which covers the 5-hour limits. For longer waits, or when the AI doesn't say when it resets, it retries or switches AI as before. Change it with `LIMIT_WAIT_HOURS` in `.env`; `0` turns it off.
+- RAPR waits up to 6 hours, which covers the 5-hour limits. For longer waits, or when the AI doesn't say when it resets, you get the error instead. Change it with `LIMIT_WAIT_HOURS` in `.env`; `0` turns it off.
 - After three tries that hit the limit, the message goes on hold. Agents, pipelines and schedules don't wait.
 
 ### Review and undo what a message changed

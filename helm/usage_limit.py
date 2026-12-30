@@ -1,10 +1,10 @@
 """
 helm/usage_limit.py — An AI that ran into its plan's usage limit, and when that resets.
 
-When the AI says it is out of usage and when that ends, your message waits at the
-front of the session's queue (helm/message_queue.py) and runs by itself after the
-reset, instead of being retried or lost. Only for messages you sent yourself: agents,
-pipelines and schedules keep their own error handling.
+Another AI takes over first, as after any failure (ai_runner/core.py). When there is
+none, it's out of usage too, or AI_AUTO_SWITCH is off, your message waits at the front
+of the session's queue (helm/message_queue.py) and runs by itself after the reset.
+Only for messages you sent yourself: agents, pipelines and schedules don't wait.
 
 LIMIT_WAIT_HOURS (default 6, enough for the 5-hour windows) is the longest wait; after
 that, or when the AI doesn't say when it resets, RAPR does what it did before. 0 is off.

@@ -80,7 +80,6 @@ def waiting(sess):
 def test_the_message_waits_and_runs_after_the_reset(rapr, monkeypatch):
     from helm.ai_runner.core import process_message
     monkeypatch.setattr(ul, "MARGIN", 1)
-    monkeypatch.setenv("AI_AUTO_SWITCH", "1")           # waiting comes before switching
     monkeypatch.setenv("AI_MAX_RETRIES", "3")
     sess = rapr.session("codex")
     out_of_usage(rapr, wait="1 second")
@@ -101,6 +100,48 @@ def test_the_message_waits_and_runs_after_the_reset(rapr, monkeypatch):
     assert [c for _, c in rapr.messages("user")] == ["add a page", "add a page", "and test it"]
     assert any("reached its usage limit" in c for _, c in rapr.messages("system"))
     assert waiting(sess) == [] and sess["_queue_until"] is None
+
+
+def only(monkeypatch, *others):
+    import helm.ai_runner.core as core
+    monkeypatch.setenv("AI_AUTO_SWITCH", "1")
+    monkeypatch.setenv("AI_MAX_RETRIES", "3")
+    monkeypatch.setattr(core, "_find_available_ais", lambda ai: list(others))
+
+
+@pytest.mark.parametrize("ai", ["codex", "claude"])
+def test_another_ai_takes_over_first(rapr, monkeypatch, ai):
+    from helm.ai_runner.core import process_message
+    only(monkeypatch, "gemini")
+    sess = rapr.session(ai)
+    out_of_usage(rapr)
+    rapr.claude_reply("You've hit your limit · resets in 2 hours", is_error=True)
+    rapr.reply("gemini", "Gemini made it.")
+    reply = asyncio.run(process_message("add a page", session_id=sess["id"], queue=True))
+    assert "Gemini made it." in reply and sess["ai"] == "gemini"
+    assert len(rapr.calls(ai)) == 1 and not sess.get("_queue_until")      # no pointless retries
+
+
+@pytest.mark.parametrize("others", [(), ("gemini",), ("gemini", "claude")])
+def test_waits_when_no_other_ai_can_take_over(rapr, monkeypatch, others):
+    """None set up, or they're out of usage or broken too: wait for the first reset."""
+    from helm.ai_runner.core import process_message
+    only(monkeypatch, *others)
+    sess = rapr.session("codex")
+    out_of_usage(rapr)
+    rapr.reply("gemini", "Error: connection refused", exit=1)
+    rapr.claude_reply("You've hit your limit · resets in 1 hour", is_error=True)
+
+    async def go():
+        task = asyncio.create_task(process_message("add a page", session_id=sess["id"], queue=True))
+        await until(lambda: sess.get("_queue_until"))
+        left = sess["_queue_until"] - time.time()
+        mq.clear(sess)
+        await task
+        return left
+    hours = 1 if "claude" in others else 2
+    assert abs(asyncio.run(go()) - hours * 3600 - ul.MARGIN) < 30
+    assert sess["ai"] == "codex" and [len(rapr.calls(a)) for a in others] == [1] * len(others)
 
 
 def test_still_out_of_usage_goes_on_hold(rapr, monkeypatch):

@@ -1119,9 +1119,24 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
                                    may_wait: bool = False) -> tuple[str, str]:
     """Dispatch with retry logic and automatic AI fallback.
 
-    Returns (output, actual_ai_used). may_wait: when the AI is out of usage, don't retry
-    or switch but set sess["_limit_until"]; the caller sends the message again then.
+    Returns (output, actual_ai_used). An AI that is out of usage isn't retried: another
+    one takes over. may_wait: when none can (or switching is off), set sess["_limit_until"]
+    to the first reset; the caller sends the message again then.
     """
+    resets: list[float] = []      # when the AIs that are out of usage can work again
+
+    def _failed(name: str, out: str) -> bool:
+        if name != "ollama" and usage_limit.limit_text(out, bool(sess.get("_run_failed"))):
+            until = usage_limit.wait_until(name, out, bool(sess.get("_run_failed")))
+            if until:
+                resets.append(until)
+            return True
+        return _is_failure(out)
+
+    def _wait() -> tuple[str, str]:
+        sess["_limit_until"] = min(resets)
+        return f"⏳ {ai} is waiting for its usage limit until {usage_limit.clock(min(resets))}.", ai
+
     from helm.acp_session import is_acp, run_turn as _acp_turn
     if is_acp(ai):
         # An ACP agent: its reply is the output; permission questions go to approvals.
@@ -1150,6 +1165,7 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
     # ── Retry loop with the primary AI ──────────────────────────────────
     last_output = ""
     max_retries = _max_retries()
+    why = f"failed after {max_retries} attempts"
     for attempt in range(1, max_retries + 1):
         logger.info("AI dispatch attempt %d/%d for %s", attempt, max_retries, ai)
         last_output = await _run_single_ai(
@@ -1157,15 +1173,12 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
             snapshot_dir, handle_diff,
         )
 
-        if may_wait and ai != "ollama":
-            until = usage_limit.wait_until(ai, last_output, bool(sess.get("_run_failed")))
-            if until:
-                sess["_limit_until"] = until
-                return f"⏳ {ai} reached its usage limit until {usage_limit.clock(until)}.", ai
-
-        if not _is_failure(last_output):
+        if not _failed(ai, last_output):
             # Success
             return last_output, ai
+        if usage_limit.limit_text(last_output, bool(sess.get("_run_failed"))):
+            why = "reached its usage limit"
+            break      # trying again right away can't help
 
         # Failed — notify user of retry (unless last attempt)
         if attempt < max_retries:
@@ -1179,12 +1192,14 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
             await asyncio.sleep(RETRY_DELAY)
 
     # ── All retries exhausted — find a fallback AI ──────────────────────
-    logger.warning("AI %s failed all %d attempts. Searching for fallback…", ai, max_retries)
+    logger.warning("AI %s %s. Searching for fallback…", ai, why)
 
     # Check if auto-switch is enabled
     if not _auto_switch_enabled():
+        if may_wait and resets:
+            return _wait()
         fail_msg = (
-            f"❌ **{ai}** failed after {max_retries} attempts. "
+            f"❌ **{ai}** {why}. "
             f"Auto-switch is disabled in settings.\n\n"
             f"Last error:\n{last_output[:500]}"
         )
@@ -1195,9 +1210,11 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
     fallback_list = await asyncio.to_thread(_find_available_ais, ai)
 
     if not fallback_list:
-        # No fallback available — deliver the error as-is
+        # No fallback available — wait for the reset, or deliver the error as-is
+        if may_wait and resets:
+            return _wait()
         fail_msg = (
-            f"❌ **{ai}** failed after {max_retries} attempts and no other AI is available.\n\n"
+            f"❌ **{ai}** {why} and no other AI is available.\n\n"
             f"Last error:\n{last_output[:500]}"
         )
         await push_message("system", fail_msg, source=source, session_id=sid)
@@ -1208,7 +1225,7 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
 
     # Notify user about the switch
     switch_msg = (
-        f"🔄 **{ai}** failed after {max_retries} attempts. "
+        f"🔄 **{ai}** {why}. "
         f"Automatically switching to **{fallback_ai}** to complete your task…"
     )
     await push_message("system", switch_msg, source=source, session_id=sid)
@@ -1224,7 +1241,7 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
             snapshot_dir, handle_diff,
         )
 
-        if _is_failure(fallback_output):
+        if _failed(fallback_ai, fallback_output):
             # Fallback also failed — try remaining AIs
             for backup_ai in fallback_list[1:]:
                 backup_msg = f"🔄 **{fallback_ai}** also failed. Trying **{backup_ai}**…"
@@ -1234,7 +1251,7 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
                     backup_ai, sess, text, safe_text, cwd, terminal, source, sid,
                     snapshot_dir, handle_diff,
                 )
-                if not _is_failure(fallback_output):
+                if not _failed(backup_ai, fallback_output):
                     # Notify about permanent switch
                     done_msg = (
                         f"✅ Task completed by **{backup_ai}** (original AI: {ai}). "
@@ -1246,6 +1263,9 @@ async def _dispatch_with_recovery(ai: str, sess: dict, text: str, safe_text: str
 
             # ALL AIs failed
             sess.update(original)
+            if may_wait and resets:
+                await push_state()
+                return _wait()
             all_fail_msg = (
                 f"❌ All available AIs failed. Last error from **{fallback_list[-1]}**:\n"
                 f"{fallback_output[:500]}"

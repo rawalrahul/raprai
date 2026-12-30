@@ -10,7 +10,7 @@ message isn't sent into a task you just called off. Sending a new message (or
 Resume) carries on. It lives with the session, in memory only.
 
 A message that ran into the AI's usage limit goes back to the front, and the queue
-waits until the limit resets (helm/usage_limit.py).
+waits until the limit resets (helm/usage_limit.py), if no other AI can take over.
 
 process_message(..., queue=True) opts in; callers that need an answer now
 (pipelines, agents, schedules) keep the old "already processing" reply.
@@ -102,7 +102,9 @@ async def _hold(sess: dict, item: dict) -> None:
                 "Press Resume to send it again, or switch to another AI.")
     else:
         _start_timer(sess)
-        note = (f"⏳ **{sess['name']}** reached its usage limit. Your message runs again by itself at "
+        from helm.ai_runner.core import _auto_switch_enabled
+        alone = " and no other AI could take over" if _auto_switch_enabled() else ""
+        note = (f"⏳ **{sess['name']}** reached its usage limit{alone}. Your message runs again by itself at "
                 f"{_clock(until)}, when the limit has reset (RAPR has to be running). "
                 "To go on now, switch this chat to another AI.")
     await push_message("system", note, source=item["source"], session_id=sess["id"])
