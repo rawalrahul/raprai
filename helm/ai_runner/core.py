@@ -17,6 +17,7 @@ from typing import Optional
 from helm.subprocess_utils import hidden_kwargs
 
 import helm.state as _st
+from helm import message_queue, turn_changes
 from helm.broadcast import broadcast, push_agent_error, push_message, push_state, push_thinking
 from helm.config import CLAUDE_TIMEOUT, INTEGRATION_TIMEOUT, logger
 from helm.session_mgr import record_usage_task
@@ -571,6 +572,8 @@ def run_ai_popen(cmd: list[str], cwd: str, name: str, sess: dict,
         stdout = _ANSI_ESC_RE.sub('', stdout).strip()
         stderr = _ANSI_ESC_RE.sub('', stderr).strip()
 
+        if proc.returncode != 0 and sess.pop("_user_killed", None):
+            return "(stopped)"   # by you: not an error to retry or hand to another AI
         if proc.returncode != 0:
             parts = [p for p in [stdout, stderr] if p]
             raw = "\n".join(parts) if parts else f"({name} exited {proc.returncode})"
@@ -602,19 +605,25 @@ def kill_session_proc(sess: dict) -> None:
         except OSError:
             pass
         sess["proc"] = None
-        # Tell streaming wrappers this was a deliberate stop — they must not
+        # Tell the runners this was a deliberate stop — they must not
         # treat it as a stream failure or fall back to a blocking re-run.
         sess["_user_killed"] = True
+    message_queue.pause(sess)   # you called this off: don't send what was waiting behind it
 
 
 _kill_session_proc = kill_session_proc  # legacy alias
 
 
 async def process_message(text: str, source: str = "web",
-                          session_id: Optional[str] = None) -> str:
+                          session_id: Optional[str] = None,
+                          queue: bool = False, from_queue: bool = False) -> str:
     """
     Route `text` to the given session (or focused session if session_id is None).
     Returns the response string. Broadcasts to all WS clients.
+
+    queue: when the session is busy, wait in line (helm/message_queue.py) rather
+    than being refused; the reply comes back once the message has run.
+    from_queue: it has waited, and its turn is now.
     """
     from helm.file_tracker import snapshot_dir, handle_diff
 
@@ -639,7 +648,9 @@ async def process_message(text: str, source: str = "web",
 
     # ── Per-session lock — prevent concurrent web + Telegram races ────────
     _sess_lock = sess.get("_lock")
-    if _sess_lock and _sess_lock.locked():
+    if queue and message_queue.should_wait(sess):
+        return await message_queue.wait_turn(sess, text, source)
+    if _sess_lock and _sess_lock.locked() and not from_queue:
         msg = f"⏳ **{sess['name']}** is already processing a task. Please wait."
         await push_message("system", msg, source=source, session_id=sid)
         return msg
@@ -688,6 +699,8 @@ async def process_message(text: str, source: str = "web",
     # Acquire per-session lock to serialise concurrent messages safely
     if _sess_lock:
         await _sess_lock.acquire()
+    if queue:
+        sess["_queue_paused"] = False   # a new message carries on with the ones on hold
 
     task_started_at = time.time()
     sess["last_used"] = task_started_at
@@ -712,6 +725,9 @@ async def process_message(text: str, source: str = "web",
         _detect_correction(text, sess, ai, _clf.get("task_type", "unknown"))
 
     safe_text = base_prompt(text, ai, _clf, background=_background)
+
+    turn = await turn_changes.begin(sess, text, source)
+    sess.pop("_user_killed", None)   # a stop meant for an earlier run
 
     output = ""  # safe default — overwritten in every branch below
     actual_ai = ai  # tracks which AI actually produced the output (may change on fallback)
@@ -761,10 +777,12 @@ async def process_message(text: str, source: str = "web",
                 await check_and_compact(sess, source=source)
             except Exception as _ctx_err:
                 logger.warning("Context compaction failed: %s", _ctx_err)
+        await turn_changes.finish(sess, turn, source)
         sess["busy"]       = False
         sess["task_start"] = None
         if _sess_lock and _sess_lock.locked():
             _sess_lock.release()
+        message_queue.task_ended(sess, failed=_is_failure(output))
         await push_state()  # flip session back to idle
         await tg_progress_notify(sess, output, elapsed, source, prompt_text=text)
         from .helpers import mirror_to_chat_apps

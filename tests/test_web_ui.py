@@ -20,16 +20,33 @@ sync_api = pytest.importorskip("playwright.sync_api")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
+# Stands in for the Codex CLI: runs the shell command after the last "RUN:" of its prompt.
+FAKE_CODEX = '''#!{py}
+import re, subprocess, sys
+prompt = " ".join(sys.argv[1:]) + ("" if sys.stdin.isatty() else sys.stdin.read())
+found = re.findall(r"RUN:([^\\n]*)", prompt)
+if found:
+    subprocess.run(["sh", "-c", found[-1]], stdin=subprocess.DEVNULL)
+'''
+
+
 @pytest.fixture(scope="module")
 def rapr_url(tmp_path_factory):
     data = tmp_path_factory.mktemp("data")
     (data / ".env").write_text("RAPR_HEADLESS=1\n")
+    (data / "bin").mkdir()
+    (data / "skills").mkdir()
+    fake = data / "bin" / "codex"
+    fake.write_text(FAKE_CODEX.format(py=sys.executable))
+    fake.chmod(0o755)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     # No PIN: some tests set PIN_* in os.environ, and a PIN would send the page to /login.
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("PIN_")},
            "RAPR_HEADLESS": "1", "RAPR_DATA_DIR": str(data),
+           "PATH": f"{data / 'bin'}{os.pathsep}{os.environ['PATH']}",
+           "SKILLS_DIR": str(data / "skills"),      # new skills don't land in the repo
            "WEB_HOST": "127.0.0.1", "WEB_PORT": str(port),
            "OUTPUT_IDLE_TIMEOUT": "0.5",            # a shell reply is done after 0.5s of quiet
            "RAPR_RATE_LIMIT": "2000"}               # every test loads the page (~25 API calls)
@@ -199,3 +216,72 @@ def test_settings_shows_the_telegram_status(page):
     status = page.locator("#tg-status")
     sync_api.expect(status).to_have_text("Not set up", timeout=5000)
     sync_api.expect(page.locator("#tg-msg")).to_contain_text("/setup")
+
+
+def _codex_in(page, cwd):
+    page.evaluate("localStorage.setItem('helmOnboarded', '1')")      # no welcome tour in the way
+    page.reload(wait_until="networkidle")
+    before = page.evaluate("() => _focusedId")
+    page.evaluate("c => cmd('new_session:codex|' + c)", str(cwd))
+    page.wait_for_function("b => _focusedId !== null && _focusedId !== b", arg=before, timeout=10000)
+
+
+def _say(page, text):
+    page.fill("#inp", text)
+    page.press("#inp", "Enter")
+
+
+def test_messages_wait_while_the_ai_works(page, tmp_path):
+    _codex_in(page, tmp_path)
+    _say(page, "RUN:sleep 4; echo FIRST-$((40+1))")
+    sync_api.expect(page.locator("#send")).to_have_attribute("data-mode", "stop", timeout=5000)
+    _say(page, "RUN:echo SECOND-$((40+2))")
+    _say(page, "RUN:echo EDITME")
+    _say(page, "RUN:echo REMOVEME-$((40+4))")
+    rows = page.locator("#queue-list .queue-row")
+    sync_api.expect(rows).to_have_count(3)
+    rows.nth(2).get_by_role("button", name="Remove this message").click()
+    sync_api.expect(rows).to_have_count(2)
+    rows.nth(1).get_by_role("button", name="Edit").click()
+    sync_api.expect(page.locator("#inp")).to_have_value("RUN:echo EDITME")
+    sync_api.expect(rows).to_have_count(1)
+    page.wait_for_selector("text=SECOND-42", timeout=20000)
+    sync_api.expect(page.locator("#queue-list")).to_be_hidden()
+    assert page.locator("text=REMOVEME-44").count() == 0
+
+    page.fill("#inp", "")                           # ↑ brings back what was sent, newest first
+    page.press("#inp", "ArrowUp")
+    sync_api.expect(page.locator("#inp")).to_have_value("RUN:echo SECOND-$((40+2))")
+    page.press("#inp", "ArrowUp")
+    sync_api.expect(page.locator("#inp")).to_have_value("RUN:sleep 4; echo FIRST-$((40+1))")
+    page.press("#inp", "ArrowDown")
+    page.press("#inp", "ArrowDown")
+    sync_api.expect(page.locator("#inp")).to_have_value("")
+    assert page.problems == []
+
+
+def test_a_messages_changes_can_be_reviewed_and_undone(page, tmp_path):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                       cwd=tmp_path, check=True, capture_output=True)
+    note = tmp_path / "note.txt"
+    note.write_text("one\ntwo\n")
+    git("init"), git("add", "."), git("commit", "-m", "start")
+    _codex_in(page, tmp_path)
+    _say(page, "RUN:echo '<b>three</b>' >> note.txt; echo hi > new.txt")
+    card = page.locator(".turn-card")
+    sync_api.expect(card).to_contain_text("2 files changed", timeout=20000)
+    card.get_by_role("button", name="Review").click()
+    review = page.locator("#changes-modal")
+    sync_api.expect(review.locator(".turn-diff .add")).to_have_text(["+hi", "+<b>three</b>"])
+    review.get_by_role("button", name="Undo").click()
+    sync_api.expect(review.get_by_role("button", name="Redo")).to_be_visible()
+    assert note.read_text() == "one\ntwo\n" and not (tmp_path / "new.txt").exists()
+    page.keyboard.press("Escape")
+    sync_api.expect(review).to_have_count(0)
+    sync_api.expect(card).to_contain_text("Undone")
+    page.reload(wait_until="networkidle")            # the card is still there, still undone
+    card.get_by_role("button", name="Redo").click()
+    sync_api.expect(card.get_by_role("button", name="Undo")).to_be_visible()
+    assert "three" in note.read_text() and (tmp_path / "new.txt").exists()
+    assert page.problems == []

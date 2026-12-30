@@ -127,6 +127,8 @@ async def close_session(sess: dict, ended_as: str = "deleted", source: str = "we
     except Exception:
         logger.debug("Couldn't stop the terminal of session %s", sess.get("id"), exc_info=True)
     await emit_session_end_summary(sess, ended_as=ended_as, source=source)
+    from helm import message_queue
+    message_queue.clear(sess)
     sid = sess["id"]
     # Preserve the CWD so the next session starts on the same path, and so
     # late-arriving messages still log to the right file.
@@ -528,6 +530,7 @@ _usage_for_ai = usage_for_ai  # legacy alias
 
 def sessions_state_payload() -> list[dict]:
     """Serialisable list of all sessions (no terminal objects)."""
+    from helm import message_queue
     from helm.context_manager import context_info_for_session
     return [
         {"id": s["id"], "name": s["name"], "ai": s["ai"], "cwd": s["cwd"],
@@ -536,6 +539,7 @@ def sessions_state_payload() -> list[dict]:
          "busy": s.get("busy", False), "task_start": s.get("task_start"),
          "usage": usage_for_ai(s.get("ai")),
          "model": s.get("model"),
+         "queue": message_queue.payload(s),
          "context": context_info_for_session(s)}
         for s in _st.sessions.values()
     ]

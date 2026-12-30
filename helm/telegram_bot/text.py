@@ -38,7 +38,7 @@ async def tg_text(update, context):
             try:
                 reply = await route(_text, "telegram")
                 if reply is None:
-                    reply = await process_message(_text, source="telegram")
+                    reply = await process_message(_text, source="telegram", queue=True)
                 await tg_send_chunks(_update, reply, reply_markup=session_controls_keyboard())
             except Exception as exc:
                 logger.warning("tg mention error: %s", exc)
@@ -205,7 +205,7 @@ async def tg_text(update, context):
         _update = update,
     ) -> None:
         try:
-            response = await process_message(_text, source="telegram")
+            response = await process_message(_text, source="telegram", queue=True)
             await tg_send_chunks(_update, response,
                                   reply_markup=session_controls_keyboard())
         except Exception as exc:

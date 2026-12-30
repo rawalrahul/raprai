@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="/css/needs.css?v=1">
 <link rel="stylesheet" href="/css/composer.css?v=5">
 <link rel="stylesheet" href="/css/picker.css?v=1">
+<link rel="stylesheet" href="/css/turns.css?v=1">
 <!-- Applies saved theme, accent, size and layout before first paint -->
 <script src="/js/customize.js?v=2"></script>
 </head>
@@ -1564,6 +1565,7 @@ Example:
      the AI works, hands-free voice when the box is empty (chat.js _updateComposer). -->
 <div class="input-bar" role="form" aria-label="Chat input">
   <div id="usage-ribbon" class="usage-ribbon" aria-live="polite" hidden></div>
+  <div id="queue-list" class="queue-list" role="region" aria-label="Messages waiting" hidden></div>
   <div class="composer-box">
     <textarea id="inp" placeholder="Message your AI…" rows="1" aria-label="Message prompt"></textarea>
     <div class="composer-tools">
@@ -1988,13 +1990,14 @@ Example:
 
 <script src="/js/kelvin.js?v=9"></script>
 <script src="/js/kelvin_ui.js?v=1"></script>
-<script src="/js/core.js?v=2"></script>
+<script src="/js/core.js?v=3"></script>
 <script src="/js/folder_picker.js?v=1"></script>
-<script src="/js/chat.js?v=1"></script>
+<script src="/js/chat.js?v=2"></script>
 <script src="/js/schedules_history.js?v=1"></script>
 <script src="/js/sidebar_panels.js?v=1"></script>
 <script src="/js/settings.js?v=3"></script>
 <script src="/js/pipelines.js?v=1"></script>
+<script src="/js/turns.js?v=1"></script>
 <script src="/js/layout.js?v=1"></script>
 <script src="/js/ai_list.js?v=2"></script>
 <script src="/js/packages.js?v=7"></script>

@@ -138,7 +138,7 @@ async def tg_voice(update, context):
             _update=update,
         ) -> None:
             try:
-                response = await process_message(_text, source="telegram")
+                response = await process_message(_text, source="telegram", queue=True)
                 await tg_send_chunks(
                     _update, response,
                     reply_markup=session_controls_keyboard(),
@@ -261,7 +261,7 @@ async def tg_file(update, context):
             _update=update,
         ) -> None:
             try:
-                response = await process_message(_text, source="telegram")
+                response = await process_message(_text, source="telegram", queue=True)
                 await tg_send_chunks(
                     _update, response,
                     reply_markup=session_controls_keyboard(),

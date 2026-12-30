@@ -160,6 +160,26 @@ Click the chip (shows the focused session's emoji and name) to open the sessions
 - **New Session** — create a new session with Claude Code, any loaded integration, or a raw shell.
 - **Focused Session controls** — interrupt, stop, or clear history for the current session.
 
+### Sending more while the AI works
+
+A message you send while the session is busy waits its turn, up to 20 per session (from Telegram and the other chat apps too). In the app they are listed above the message box:
+
+- **Stop & send** stops the current task and sends that message now.
+- **Edit** takes it back into the message box; **✕** removes it.
+- If you press Stop, a run fails or a budget runs out, the rest go **on hold** until you click **Resume** or send something new.
+
+Waiting messages aren't kept when RAPR restarts. Press **↑** in an empty message box to bring back what you sent before, **↓** to go forward again.
+
+### Review and undo what a message changed
+
+When a message changes files in a project that uses git, a card in the chat shows how many. **Review** shows every changed line; **Undo** puts the files back the way they were before that message, and **Redo** brings the changes back.
+
+- Your commits, branches and staged files are never touched. Undo only changes files, so commits the AI made stay.
+- RAPR won't undo while an AI is working in the project, or when one of the files was edited since, so newer work isn't lost.
+- If another session was working in the same project at the same time, the review says so: some of the changes may be from there.
+- Files git ignores aren't included. The last 30 messages of each open session can be undone, until RAPR restarts.
+- To turn it off, set `TURN_REVIEW=0` in `.env`.
+
 ### Changing the working directory
 
 Click the path in the directory bar, type a new path, and press **Enter**. This changes the CWD for the focused session only. Other sessions keep their own directories.

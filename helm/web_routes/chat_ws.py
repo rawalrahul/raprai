@@ -150,7 +150,7 @@ async def ws_endpoint(websocket: WebSocket):
                     _text: str = content,
                     _sid: str = _dispatch_sid,
                 ) -> None:
-                    await process_message(_text, source="web", session_id=_sid)
+                    await process_message(_text, source="web", session_id=_sid, queue=True)
                     # Telegram notification is handled by tg_progress_notify()
                     # inside process_message — no need to forward again here.
 

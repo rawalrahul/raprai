@@ -1,5 +1,5 @@
 // RAPR AI Service Worker — enables PWA install + offline shell
-const CACHE_NAME = 'rapr-ai-v18';
+const CACHE_NAME = 'rapr-ai-v19';
 
 // Cache the app shell (CSS, JS) on install
 self.addEventListener('install', (event) => {
@@ -20,6 +20,7 @@ self.addEventListener('install', (event) => {
         '/css/needs.css',
         '/css/composer.css',
         '/css/picker.css',
+        '/css/turns.css',
         '/js/customize.js',
         '/js/kelvin.js',
         '/js/kelvin_ui.js',
@@ -30,6 +31,7 @@ self.addEventListener('install', (event) => {
         '/js/sidebar_panels.js',
         '/js/settings.js',
         '/js/pipelines.js',
+        '/js/turns.js',
         '/js/layout.js',
         '/js/ai_list.js',
         '/js/packages.js',

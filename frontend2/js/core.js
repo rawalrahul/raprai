@@ -201,6 +201,7 @@ function connect(){
     }
     else if(d.type==='state') applyState(d);
     else if(d.type==='activity') onActivity(d);
+    else if(d.type==='turn_changes') onTurnChanges(d);
     else if(d.type==='thinking') setThinking(d.active, d.ai, d.session_id);
     else if(d.type==='cwd') applyCwd(d.path);
     else if(d.type==='schedule_list') renderSchedules(d.tasks);
@@ -442,6 +443,7 @@ function applyState(s){
     // After focus may have changed, update the thinking indicator so it always
     // reflects the currently focused session (not whatever was thinking before).
     _refreshThinkingUI();
+    renderQueue(focusedSess);
     // Update right sidebar session dashboard
     updateRightSidebar(_sessions, _focusedId);
     // Update context window bar

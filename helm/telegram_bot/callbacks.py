@@ -154,6 +154,8 @@ async def action_callback(update, context):
                 kill_session_proc(sess)
                 sess["terminal"].stop()
                 await emit_session_end_summary(sess, ended_as="deleted", source="telegram")
+                from helm import message_queue
+                message_queue.clear(sess)
                 sid  = sess["id"]
                 name = sess["name"]
                 # Cache CWD so late-arriving messages still log to the right file

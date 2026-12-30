@@ -62,6 +62,7 @@ An assistant from one AI company sees that company's connectors, runs that compa
 | 🧭 **Smart routing** | Choose "Auto" and RAPR picks the AI for each task: free local models for easy work, the strongest coding agent for hard work, skipping any AI that's over budget. |
 | 📱 **Phone control** | Telegram bot, WhatsApp (scan a QR code, no Business API), Discord and Slack. Start sessions, send tasks, approve actions, get your brief and hand items off with `/do`, get files back. |
 | 🖥️ **Parallel sessions** | Many sessions at once, each with its own AI, folder and history. Resume any past conversation. |
+| ↩️ **Review and undo** | After each message that changes your project, see every line that changed, and undo or redo it with one click. Keep typing while an AI works: your messages wait their turn. |
 | 🧠 **Shared memory & playbooks** | What one AI learns is available to the others. RAPR keeps how-to notes from past tasks. |
 | ☁️ **Your own server** | One command installs RAPR on any Linux server (Oracle's free tier works) with a free public address, so it runs while your laptop is off. |
 

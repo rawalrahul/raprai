@@ -47,8 +47,8 @@ _broadcast = broadcast  # legacy alias
 
 async def push_message(role: str, content: str, ai: Optional[str] = None,
                        source: str = "web", session_id: Optional[str] = None,
-                       log: bool = True):
-    """Record a chat message and broadcast it to all WS clients."""
+                       log: bool = True, extra: Optional[dict] = None):
+    """Record a chat message and broadcast it to all WS clients. `extra`: more fields for the UI."""
     sess = _st.sessions.get(session_id) if session_id else None
     msg = {
         "type": "message", "role": role, "content": content, "ai": ai,
@@ -56,6 +56,7 @@ async def push_message(role: str, content: str, ai: Optional[str] = None,
         "session_id": session_id,
         "session_name":  sess["name"]  if sess else None,
         "session_emoji": sess["emoji"] if sess else None,
+        **(extra or {}),
     }
     _st.chat_history.append(msg)
     if len(_st.chat_history) > 200:
